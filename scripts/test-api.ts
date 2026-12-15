@@ -1,6 +1,8 @@
 (process.env as any).NODE_ENV = 'test';
 import { app } from '../src/app.js';
 import { scrubVerhoeffAndPan } from '../src/security/verhoeffScrubber.js';
+import { VaultSyncPutSchema } from '../src/security/vaptGuards.js';
+import crypto from 'node:crypto';
 
 console.log('🧪 Running ZeroTax VAPT Security & Route Verification Tests...\n');
 
@@ -298,6 +300,26 @@ async function runTests() {
   const everifyJson = (await everifyRes.json()) as any;
   assert(everifyJson.success === false && everifyJson.errorCode === 'EVERIFY_ON_PORTAL_ONLY', 'e-Verification points to the portal instead of faking success');
   assert(everifyJson.cpcVerificationRef === undefined, 'No CPC verification reference is invented');
+
+  // Test 17: Vault sync schema accepts the exact fields the Android app sends
+  {
+    const cipher = Buffer.from('test-fixture-ciphertext-0123456789abcdef', 'utf8');
+    const appShapedBody = {
+      panBlindIndexHmac: 'a'.repeat(64),
+      assessmentYear: '2026-27',
+      relationshipTag: 'SELF',
+      expectedPreviousVersion: 0,
+      pbkdf2SaltHex: 'b'.repeat(64),
+      aesGcmIvHex: 'c'.repeat(24),
+      aesGcmAuthTagHex: 'd'.repeat(32),
+      ciphertextPayloadBase64: cipher.toString('base64'),
+      ciphertextSha256Hex: crypto.createHash('sha256').update(cipher).digest('hex'),
+      devicePublicKeyB64: 'BHRlc3QtZGV2aWNlLWtleQ==',
+      panE2EE: { ephemeralPublicKey: 'ZXBo', iv: 'aXY=', ciphertext: 'Y3Q=', scheme: 'ECIES-P256-AES256GCM' },
+    };
+    assert(VaultSyncPutSchema.safeParse(appShapedBody).success, 'Vault sync schema accepts the Android app payload');
+    assert(!VaultSyncPutSchema.safeParse({ ...appShapedBody, unexpected: 'x' }).success, 'Vault sync schema still rejects unknown fields');
+  }
 
   console.log(`\n================================================================`);
   console.log(`Test Results: ${passed} Passed, ${failed} Failed`);

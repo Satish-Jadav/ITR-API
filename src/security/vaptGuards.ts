@@ -72,6 +72,10 @@ export const VaultSyncPutSchema = z
     aesGcmAuthTagHex: z.string().regex(HEX_32_REGEX),
     ciphertextPayloadBase64: z.string().min(32).max(10_485_760).regex(/^[A-Za-z0-9+/=]+$/),
     ciphertextSha256Hex: z.string().regex(HEX_64_REGEX),
+    // Sent by the Android app on every sync (ZeroTaxCloudApiBridge.syncEncryptedVault).
+    // Accepted and bounded so .strict() doesn't reject the request; not stored.
+    devicePublicKeyB64: z.string().max(512).regex(/^[A-Za-z0-9+/=_-]*$/).optional(),
+    panE2EE: z.record(z.string(), z.string().max(4096)).optional(),
   })
   .strict()
   .refine(
