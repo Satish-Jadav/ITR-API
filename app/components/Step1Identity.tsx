@@ -12,6 +12,8 @@ interface Step1Props {
 
 export default function Step1Identity({ profile, onChange, onNext }: Step1Props) {
   const isPreviousYear = profile.assessmentYear !== '2026-27';
+  const panLooksValid = /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(profile.pan);
+  const ifscLooksValid = /^[A-Z]{4}0[A-Z0-9]{6}$/.test(profile.bankIfsc);
 
   const handleYearChange = (year: AssessmentYear) => {
     let defaultSection: FilingSection = '139(1)';
@@ -197,8 +199,8 @@ export default function Step1Identity({ profile, onChange, onNext }: Step1Props)
               <span>Permanent Account Number (PAN)</span>
               <span className="text-emerald-400 font-bold">*</span>
             </label>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              Valid Format
+            <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${panLooksValid ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-amber-500/10 text-amber-300 border-amber-500/30'}`}>
+              {panLooksValid ? 'Format OK' : profile.pan ? 'Check format' : 'Required'}
             </span>
           </div>
           <div className="relative">
@@ -211,17 +213,15 @@ export default function Step1Identity({ profile, onChange, onNext }: Step1Props)
               placeholder="ABCDE1234F"
               className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl px-3.5 py-2.5 text-sm text-white font-mono tracking-widest placeholder:text-slate-600 transition-all outline-none"
             />
-            <div className="absolute right-3 top-3 flex items-center space-x-1 text-emerald-400">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
+            {panLooksValid && (
+              <div className="absolute right-3 top-3 flex items-center space-x-1 text-emerald-400">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
+            )}
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mt-2 px-0.5">
-            <span className="flex items-center space-x-1 text-emerald-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
-              <span>Aadhaar Linked</span>
-            </span>
-            <span className="text-slate-500">CBDT Mod10 Checked</span>
-          </div>
+          <p className="text-[11px] text-slate-400 mt-2 px-0.5">
+            Only the format is checked here. The e-Filing portal checks that your PAN is linked with Aadhaar.
+          </p>
         </div>
 
         {/* Legal Name */}
@@ -232,7 +232,7 @@ export default function Step1Identity({ profile, onChange, onNext }: Step1Props)
               <span>Legal Taxpayer Name</span>
               <span className="text-emerald-400 font-bold">*</span>
             </label>
-            <span className="text-[10px] text-slate-400">As per ITD Database</span>
+            <span className="text-[10px] text-slate-400">As on your PAN</span>
           </div>
           <input
             id="name-input"
@@ -242,10 +242,7 @@ export default function Step1Identity({ profile, onChange, onNext }: Step1Props)
             placeholder="Legal name on PAN"
             className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl px-3.5 py-2.5 text-sm text-white font-medium placeholder:text-slate-600 transition-all outline-none"
           />
-          <div className="flex items-center space-x-1.5 text-[11px] text-emerald-400 mt-2 px-0.5">
-            <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
-            <span>100% matched with Form 16 Part A</span>
-          </div>
+          <p className="text-[11px] text-slate-400 mt-2 px-0.5">Use the name exactly as it appears on your PAN card.</p>
         </div>
 
         {/* Date of Birth & Citizen Category */}
@@ -280,25 +277,58 @@ export default function Step1Identity({ profile, onChange, onNext }: Step1Props)
           <p className="text-[11px] text-slate-400 mt-2 px-0.5">Standard slab criteria applied automatically</p>
         </div>
 
-        {/* Bank Account Masked Card */}
+        {/* Refund bank account */}
         <div className="bg-slate-900/70 border border-slate-700/60 hover:border-slate-600/80 rounded-2xl p-4 transition-all duration-200 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <label className="text-xs font-semibold text-slate-300 flex items-center space-x-1.5">
               <CreditCard className="w-3.5 h-3.5 text-teal-400" />
-              <span>Validated Refund Account</span>
+              <span>Refund Bank Account</span>
             </label>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-              Pre-Validated
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${profile.bankValidated ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : 'bg-amber-500/10 text-amber-300 border-amber-500/30'}`}>
+              {profile.bankValidated ? 'Pre-validated' : 'Not validated yet'}
             </span>
           </div>
-          <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
-            <div>
-              <span className="text-xs font-bold text-white block">{profile.bankName}</span>
-              <span className="text-[11px] font-mono text-slate-400">{profile.bankAccountMasked} • IFSC: {profile.bankIfsc}</span>
-            </div>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              aria-label="Bank name"
+              type="text"
+              value={profile.bankName}
+              onChange={(e) => onChange({ bankName: e.target.value })}
+              placeholder="Bank name"
+              className="col-span-2 w-full bg-slate-950/80 border border-slate-700/80 focus:border-emerald-500 rounded-xl px-3 py-2 text-sm text-white placeholder:text-slate-600 outline-none"
+            />
+            <input
+              aria-label="Last 4 digits of account number"
+              type="text"
+              inputMode="numeric"
+              maxLength={4}
+              value={profile.bankAccountMasked.replace(/\D/g, '')}
+              onChange={(e) => {
+                const last4 = e.target.value.replace(/\D/g, '').slice(0, 4);
+                onChange({ bankAccountMasked: last4 ? `•••• ${last4}` : '' });
+              }}
+              placeholder="Last 4 digits"
+              className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-emerald-500 rounded-xl px-3 py-2 text-sm text-white font-mono placeholder:text-slate-600 outline-none"
+            />
+            <input
+              aria-label="IFSC"
+              type="text"
+              maxLength={11}
+              value={profile.bankIfsc}
+              onChange={(e) => onChange({ bankIfsc: e.target.value.toUpperCase() })}
+              placeholder="IFSC"
+              className={`w-full bg-slate-950/80 border rounded-xl px-3 py-2 text-sm text-white font-mono placeholder:text-slate-600 outline-none ${profile.bankIfsc && !ifscLooksValid ? 'border-amber-500/60' : 'border-slate-700/80 focus:border-emerald-500'}`}
+            />
           </div>
-          <p className="text-[11px] text-emerald-400 mt-2 px-0.5">Pre-validate this account on the e-Filing portal to receive refunds</p>
+          <label className="flex items-start space-x-2 text-[11px] text-slate-300 mt-2 px-0.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={profile.bankValidated}
+              onChange={(e) => onChange({ bankValidated: e.target.checked })}
+              className="mt-0.5"
+            />
+            <span>This account is pre-validated on the e-Filing portal. Refunds only go to a pre-validated account.</span>
+          </label>
         </div>
       </div>
 

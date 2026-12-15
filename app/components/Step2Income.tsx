@@ -55,11 +55,11 @@ export default function Step2Income({ income, profile, onChange, onNext, onPrev 
             </div>
             <div>
               <h4 className="text-sm sm:text-base font-bold text-white">Salary Income u/s 17(1)</h4>
-              <p className="text-[11px] text-slate-400">Derived from Form 16 Part B for AY {profile.assessmentYear}</p>
+              <p className="text-[11px] text-slate-400">Enter from Form 16 Part B for AY {profile.assessmentYear}</p>
             </div>
           </div>
           <span className="text-xs text-slate-400 font-mono bg-slate-800/60 px-2.5 py-1 rounded-lg border border-slate-700">
-            Employer Verified
+            As entered
           </span>
         </div>
 
@@ -84,7 +84,7 @@ export default function Step2Income({ income, profile, onChange, onNext, onPrev 
               />
             </div>
             <p className="text-[11px] text-slate-400 mt-1.5">
-              Live from Form 16 Part B: <span className="text-slate-200 font-mono font-semibold">₹8,92,173</span>
+              Gross salary under section 17(1), 17(2) and 17(3), from Form 16 Part B.
             </p>
           </div>
 
@@ -156,23 +156,39 @@ export default function Step2Income({ income, profile, onChange, onNext, onPrev 
         {/* Savings & FD Interest */}
         <div className="bg-slate-900/70 border border-slate-700/60 hover:border-slate-600/80 rounded-2xl p-4 transition-all duration-200 shadow-sm">
           <div className="flex items-center justify-between mb-1.5">
-            <label htmlFor="interest-input" className="text-xs font-semibold text-slate-300 flex items-center space-x-1.5">
+            <span className="text-xs font-semibold text-slate-300 flex items-center space-x-1.5">
               <TrendingUp className="w-3.5 h-3.5 text-teal-400" />
-              <span>Savings &amp; FD Bank Interest (AIS)</span>
-            </label>
-            <span className="text-[10px] text-emerald-400 font-mono">AIS Auto-Synced</span>
+              <span>Bank Interest</span>
+            </span>
+            <span className="text-[10px] text-slate-400 font-mono">Check against AIS</span>
           </div>
-          <div className="relative">
-            <span className="absolute left-3.5 top-2.5 text-slate-400 text-sm font-semibold">₹</span>
-            <input
-              id="interest-input"
-              type="number"
-              value={income.savingsInterest + income.fdInterest}
-              onChange={(e) => onChange({ savingsInterest: Number(e.target.value) || 0 })}
-              className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl pl-8 pr-3.5 py-2.5 text-sm text-white font-mono transition-all outline-none"
-            />
+          <div className="grid grid-cols-2 gap-2">
+            <div className="relative">
+              <span className="absolute left-3.5 top-2.5 text-slate-400 text-sm font-semibold">₹</span>
+              <input
+                id="interest-input"
+                aria-label="Savings account interest"
+                type="number"
+                value={income.savingsInterest}
+                onChange={(e) => onChange({ savingsInterest: Number(e.target.value) || 0 })}
+                className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl pl-8 pr-3.5 py-2.5 text-sm text-white font-mono transition-all outline-none"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">Savings account</p>
+            </div>
+            <div className="relative">
+              <span className="absolute left-3.5 top-2.5 text-slate-400 text-sm font-semibold">₹</span>
+              <input
+                id="fd-interest-input"
+                aria-label="Fixed and recurring deposit interest"
+                type="number"
+                value={income.fdInterest}
+                onChange={(e) => onChange({ fdInterest: Number(e.target.value) || 0 })}
+                className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl pl-8 pr-3.5 py-2.5 text-sm text-white font-mono transition-all outline-none"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">Fixed and recurring deposits</p>
+            </div>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1.5">Eligible for Section 80TTA deduction up to ₹10,000</p>
+          <p className="text-[11px] text-slate-400 mt-1.5">80TTA covers savings account interest only, up to ₹10,000 in the old regime.</p>
         </div>
       </div>
 

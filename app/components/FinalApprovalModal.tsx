@@ -41,11 +41,12 @@ export default function FinalApprovalModal({
   const isNew = regime.recommended === 'NEW';
   const selectedRegimeData = isNew ? regime.newRegime : regime.oldRegime;
   const isITRU = profile.filingSection === '139(8A)';
+  const panOk = /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(profile.pan);
 
   // Nothing here files a return. ZeroTax prepares a computation summary on
   // this device; the taxpayer files it themselves on the ITD e-Filing portal.
   const handlePrepare = async () => {
-    if (!agreed || preparing) return;
+    if (!agreed || preparing || !panOk) return;
     setPreparing(true);
     try {
       const summary = {
@@ -185,6 +186,10 @@ export default function FinalApprovalModal({
                 </span>
               </label>
 
+              {!panOk && (
+                <p className="text-xs text-amber-300 px-1">Add your PAN in the Identity step first. The summary file is named with it.</p>
+              )}
+
               {/* Action Buttons */}
               <div className="flex items-center justify-end space-x-3 pt-2">
                 <button
@@ -195,7 +200,7 @@ export default function FinalApprovalModal({
                 </button>
                 <button
                   onClick={handlePrepare}
-                  disabled={!agreed || preparing}
+                  disabled={!agreed || preparing || !panOk}
                   className="px-6 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-40 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xl shadow-emerald-600/25 transition-all flex items-center space-x-2"
                 >
                   {preparing ? (

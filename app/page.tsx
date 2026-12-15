@@ -13,44 +13,44 @@ import { calculateTaxes } from './utils/taxCalculator';
 import { User, FileText, PiggyBank, Scale, Sparkles, Shield, ChevronRight, History, Calendar } from 'lucide-react';
 
 export default function FilingWizardPage() {
-  // 1. Initial State hydrated with live profile & Form 16 records
+  // 1. Everything starts empty: the user enters their own details and figures.
   const [profile, setProfile] = useState<TaxPayerProfile>({
-    pan: 'BZRPJ9498J',
-    name: 'Satish Jadav',
-    dob: '1998-05-14',
-    email: 'satish.jadav@example.com',
-    mobile: '+91 98765 43210',
+    pan: '',
+    name: '',
+    dob: '',
+    email: '',
+    mobile: '',
     assessmentYear: '2026-27',
     financialYear: '2025-26',
     filingSection: '139(1)',
     filingType: 'ITR-1',
     residentStatus: 'Resident',
     ageCategory: '<60',
-    bankName: 'HDFC Bank',
-    bankAccountMasked: '•••• 4982',
-    bankIfsc: 'HDFC0001234',
-    bankValidated: true,
+    bankName: '',
+    bankAccountMasked: '',
+    bankIfsc: '',
+    bankValidated: false,
   });
 
   const [income, setIncome] = useState<IncomeDetails>({
-    grossSalary: 892173, // Form 16 live record
+    grossSalary: 0,
     allowancesExempt: 0,
     standardDeductionNew: 75000, // Budget 2024/2025/2026 enhanced deduction
     standardDeductionOld: 50000,
-    professionalTax: 2400,
+    professionalTax: 0,
     homeLoanInterestSelfOccupied: 0,
-    savingsInterest: 12450,
-    fdInterest: 18200,
+    savingsInterest: 0,
+    fdInterest: 0,
     otherIncome: 0,
   });
 
   const [deductions, setDeductions] = useState<DeductionsDetails>({
-    sec80C: 150000,
-    sec80D_Self: 25000,
-    sec80D_Parents: 25000,
-    sec80CCD_1B: 50000,
+    sec80C: 0,
+    sec80D_Self: 0,
+    sec80D_Parents: 0,
+    sec80CCD_1B: 0,
     sec80CCD_2: 0,
-    sec80TTA: 10000,
+    sec80TTA: 0,
     sec80G: 0,
   });
 
@@ -101,23 +101,23 @@ export default function FilingWizardPage() {
   const handleResetData = () => {
     const stdDed = profile.assessmentYear === '2024-25' ? 50000 : 75000;
     setIncome({
-      grossSalary: 892173,
+      grossSalary: 0,
       allowancesExempt: 0,
       standardDeductionNew: stdDed,
       standardDeductionOld: 50000,
-      professionalTax: 2400,
+      professionalTax: 0,
       homeLoanInterestSelfOccupied: 0,
-      savingsInterest: 12450,
-      fdInterest: 18200,
+      savingsInterest: 0,
+      fdInterest: 0,
       otherIncome: 0,
     });
     setDeductions({
-      sec80C: 150000,
-      sec80D_Self: 25000,
-      sec80D_Parents: 25000,
-      sec80CCD_1B: 50000,
+      sec80C: 0,
+      sec80D_Self: 0,
+      sec80D_Parents: 0,
+      sec80CCD_1B: 0,
       sec80CCD_2: 0,
-      sec80TTA: 10000,
+      sec80TTA: 0,
       sec80G: 0,
     });
   };
@@ -157,7 +157,7 @@ export default function FilingWizardPage() {
                 </span>
                 <span className="text-xs text-emerald-400 font-semibold flex items-center space-x-1">
                   <Shield className="w-3.5 h-3.5" />
-                  <span>100% Tax Notice Protection</span>
+                  <span>Prepared on this device</span>
                 </span>
                 <span className="text-xs text-slate-400 font-mono">
                   Section {profile.filingSection}
