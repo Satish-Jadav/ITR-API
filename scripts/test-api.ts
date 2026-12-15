@@ -497,6 +497,29 @@ async function runTests() {
     assert(last === 429, 'OTP verify returns 429 after 10 attempts for one PAN, whatever the IP or letter case');
   }
 
+  // Test 26: production never signs tokens with a key made up per server instance
+  {
+    const savedNodeEnv = env.NODE_ENV;
+    const savedPriv = env.ZEROTAX_ED25519_PRIVATE_KEY_PEM;
+    const savedPub = env.ZEROTAX_ED25519_PUBLIC_KEY_PEM;
+    let refused = false;
+    try {
+      (env as any).NODE_ENV = 'production';
+      (env as any).ZEROTAX_ED25519_PRIVATE_KEY_PEM = undefined;
+      (env as any).ZEROTAX_ED25519_PUBLIC_KEY_PEM = undefined;
+      await signDpopBoundAccessToken('00000000-0000-4000-8000-000000000000', 'test-jkt');
+    } catch {
+      refused = true;
+    } finally {
+      (env as any).NODE_ENV = savedNodeEnv;
+      (env as any).ZEROTAX_ED25519_PRIVATE_KEY_PEM = savedPriv;
+      (env as any).ZEROTAX_ED25519_PUBLIC_KEY_PEM = savedPub;
+    }
+    assert(refused, 'Production refuses to sign access tokens without the configured Ed25519 key pair');
+    const { accessToken } = await signDpopBoundAccessToken('00000000-0000-4000-8000-000000000000', 'test-jkt');
+    assert(accessToken.split('.').length === 3, 'Outside production a local key still signs tokens for tests');
+  }
+
   console.log(`\n================================================================`);
   console.log(`Test Results: ${passed} Passed, ${failed} Failed`);
   console.log(`================================================================`);

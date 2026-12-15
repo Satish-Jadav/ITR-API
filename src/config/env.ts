@@ -107,6 +107,10 @@ if (parseResult.success) {
       ALLOW_PLAY_INTEGRITY_DEV_BYPASS: false,
       ALLOW_INLINE_VAULT_FALLBACK: false,
       CRON_SECRET: process.env.CRON_SECRET || 'zerotax-cron-secret-dev-default',
+      // Keep signing keys and the Google client id so sign-in still verifies properly.
+      ZEROTAX_ED25519_PRIVATE_KEY_PEM: process.env.ZEROTAX_ED25519_PRIVATE_KEY_PEM,
+      ZEROTAX_ED25519_PUBLIC_KEY_PEM: process.env.ZEROTAX_ED25519_PUBLIC_KEY_PEM,
+      GOOGLE_OAUTH_CLIENT_ID: process.env.GOOGLE_OAUTH_CLIENT_ID,
     };
   }
 }
@@ -120,6 +124,12 @@ if (parsedEnv.NODE_ENV === 'production') {
   }
   if (parsedEnv.CRON_SECRET === DEFAULT_CRON_SECRET || parsedEnv.CRON_SECRET.length < 32) {
     console.error('⚠️ CRON_SECRET is unset or weak; cron routes will refuse every request in production.');
+  }
+  if (!parsedEnv.ZEROTAX_ED25519_PRIVATE_KEY_PEM || !parsedEnv.ZEROTAX_ED25519_PUBLIC_KEY_PEM) {
+    console.error('⚠️ ZEROTAX_ED25519_PRIVATE_KEY_PEM / ZEROTAX_ED25519_PUBLIC_KEY_PEM are unset; sign-in and every signed-in call will fail in production.');
+  }
+  if (!parsedEnv.GOOGLE_OAUTH_CLIENT_ID) {
+    console.error('⚠️ GOOGLE_OAUTH_CLIENT_ID is unset; Google sign-in will refuse every request in production.');
   }
 }
 
