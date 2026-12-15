@@ -6,7 +6,9 @@ import {
   PortalOtpRequestSchema,
   PortalOtpVerifySchema,
   PortalSyncRequestSchema,
+  PortalIngestPrefillSchema,
 } from '../security/vaptGuards.js';
+import { authGuard, getCurrentUser } from '../middleware/authGuard.js';
 import { logger } from '../config/logger.js';
 import { queryDb } from '../config/supabase.js';
 import {
@@ -257,7 +259,7 @@ portalRoutes.post('/sync', zValidator('json', PortalSyncRequestSchema), async (c
       const snapRows = await queryDb(
         `SELECT record_count, aggregate_gross_amount, aggregate_tds_credit, snapshot_json, synced_at
          FROM portal_sync_snapshots
-         WHERE pan = $1 AND assessment_year = $2
+         WHERE pan = $1 AND assessment_year = $2 AND user_id IS NULL
          ORDER BY synced_at DESC LIMIT 1`,
         [pan, body.assessmentYear]
       );
@@ -303,48 +305,53 @@ portalRoutes.post('/sync', zValidator('json', PortalSyncRequestSchema), async (c
  * Ingests live authenticated ITD Pre-fill JSON, AIS/TIS JSON & Form 26AS captured
  * by the Android WebView bridge. Persists zero-knowledge encrypted snapshots with pan_blind_index_hmac.
  */
-portalRoutes.post('/ingest-live-prefill', async (c) => {
-  let body: any;
+portalRoutes.post('/ingest-live-prefill', authGuard, async (c) => {
+  // Signed-in app users only. Before, anyone could write income and TDS figures
+  // for any PAN here, which /portal/sync would then hand back as that PAN's data.
+  const { userId } = getCurrentUser(c);
+  let raw: unknown;
   try {
-    body = await c.req.json();
+    raw = await c.req.json();
   } catch {
     return c.json({ success: false, errorCode: 'INVALID_JSON_BODY' }, 400);
   }
-
-  const rawPan = (body.pan || '').trim().toUpperCase();
-  const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
-  if (!PAN_REGEX.test(rawPan)) {
-    return c.json({ success: false, errorCode: 'INVALID_PAN_FORMAT' }, 400);
+  const parsed = PortalIngestPrefillSchema.safeParse(raw);
+  if (!parsed.success) {
+    const panIssue = parsed.error.issues.some((i) => i.path[0] === 'pan');
+    return c.json({ success: false, errorCode: panIssue ? 'INVALID_PAN_FORMAT' : 'INVALID_REQUEST_BODY' }, 400);
   }
-
-  const ay = body.assessmentYear || '2026-27';
-  const sourceOrigin = body.sourceOrigin || 'WEBVIEW_LIVE_INTERCEPTOR';
+  const body = parsed.data;
+  const rawPan = body.pan;
+  const ay = body.assessmentYear;
+  // The client can't choose a "trusted" origin label: app captures are always
+  // stored as a client bridge capture.
+  const sourceOrigin = 'CLIENT_ENCRYPTED_BRIDGE';
 
   const panBlindIndexHmac = crypto
     .createHmac('sha256', env.ZEROTAX_PAN_BLIND_INDEX_PEPPER)
     .update(rawPan)
     .digest('hex');
 
-  let recordCount = Number(body.recordCount || 0);
-  let aggregateGross = Number(body.aggregateGrossAmount || 0);
-  let aggregateTds = Number(body.aggregateTdsCredit || 0);
+  let recordCount = Math.round(body.recordCount || 0);
+  let aggregateGross = Math.round(body.aggregateGrossAmount || 0);
+  let aggregateTds = Math.round(body.aggregateTdsCredit || 0);
 
-  if (Array.isArray(body.transactions) && body.transactions.length > 0) {
+  if (body.transactions && body.transactions.length > 0) {
     recordCount = body.transactions.length;
     if (aggregateGross === 0) {
-      aggregateGross = body.transactions.reduce((acc: number, t: any) => acc + (t.grossAmount || 0), 0);
+      aggregateGross = Math.round(body.transactions.reduce((acc, t) => acc + (t.grossAmount || 0), 0));
     }
     if (aggregateTds === 0) {
-      aggregateTds = body.transactions.reduce((acc: number, t: any) => acc + (t.tdsWithheld || t.tdsAmount || 0), 0);
+      aggregateTds = Math.round(body.transactions.reduce((acc, t) => acc + (t.tdsWithheld || t.tdsAmount || 0), 0));
     }
   }
 
   try {
     await queryDb(
       `INSERT INTO portal_sync_snapshots (
-         pan, pan_blind_index_hmac, assessment_year, source_origin, record_count,
+         user_id, pan, pan_blind_index_hmac, assessment_year, source_origin, record_count,
          aggregate_gross_amount, aggregate_tds_credit, encrypted_snapshot_payload, snapshot_json, synced_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, NOW())`,
+       ) VALUES ($9, $1, $2, $3, $4, $5, $6, $7, $8, NULL, NOW())`,
       [
         rawPan,
         panBlindIndexHmac,
@@ -354,6 +361,7 @@ portalRoutes.post('/ingest-live-prefill', async (c) => {
         aggregateGross,
         aggregateTds,
         body.encryptedPayloadBase64 || null,
+        userId,
       ]
     );
   } catch (err: any) {

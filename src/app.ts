@@ -69,9 +69,14 @@ app.get('/api/v1/health', healthHandler);
 app.get('/', healthHandler);
 
 // Database Health & Diagnostic Check Endpoint
+// Public callers only learn whether the database is reachable. Host, user,
+// version and error hints stay in the server logs (and in local development).
 const dbHealthHandler = async (c: any) => {
   const dbHealth = await checkDbHealth();
   const httpStatus = dbHealth.status === 'HEALTHY' ? 200 : 503;
+  if (env.NODE_ENV === 'production') {
+    return c.json({ status: dbHealth.status, latencyMs: dbHealth.latencyMs }, httpStatus);
+  }
   return c.json(dbHealth, httpStatus);
 };
 

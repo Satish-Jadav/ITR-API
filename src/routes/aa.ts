@@ -20,15 +20,22 @@ const remoteSahamatiJwks = sahamatiJwksUrl
  * Validates incoming AA JWS signature and marks the consent session FI_READY.
  */
 aaRoutes.post('/webhook/fi-ready', async (c) => {
+  const rawBody = await c.req.text();
   let body: any;
   try {
-    body = await c.req.json();
+    body = JSON.parse(rawBody);
   } catch {
     return c.json({ errorCode: 'INVALID_JSON_PAYLOAD' }, 400);
   }
 
   const jwsSignature = c.req.header('x-jws-signature');
   if (process.env.NODE_ENV === 'production' || jwsSignature) {
+    // Without the Sahamati key set nothing can be verified, so production refuses
+    // every call instead of trusting any well-formed header.
+    if (!remoteSahamatiJwks) {
+      logger.error('[AA WEBHOOK] AA_SAHAMATI_JWKS_URL is not set; refusing unverifiable webhook');
+      return c.json({ errorCode: 'WEBHOOK_VERIFICATION_NOT_CONFIGURED' }, 503);
+    }
     if (!jwsSignature) {
       logger.warn('[AA WEBHOOK] Missing x-jws-signature header');
       return c.json(
@@ -45,19 +52,16 @@ aaRoutes.post('/webhook/fi-ready', async (c) => {
       );
     }
     try {
-      const protectedHeader = jose.decodeProtectedHeader(jwsSignature);
       const validAlgs = ['RS256', 'ES256', 'EdDSA', 'PS256'];
-      if (!protectedHeader.alg || !validAlgs.includes(protectedHeader.alg)) {
-        return c.json(
-          { errorCode: 'UNSUPPORTED_JWS_ALGORITHM', message: 'Unsupported algorithm in JWS header' },
-          401
-        );
-      }
-      // Cryptographically verify JWS signature against Sahamati JWK Set when configured
-      if (remoteSahamatiJwks) {
-        await jose.compactVerify(jwsSignature, remoteSahamatiJwks, {
-          algorithms: validAlgs,
-        });
+      // The signature must cover this exact request body. A detached JWS
+      // (empty middle part) is checked over the raw body; an attached one must
+      // carry the same body as its payload.
+      const compact = parts[1]
+        ? jwsSignature
+        : `${parts[0]}.${Buffer.from(rawBody, 'utf8').toString('base64url')}.${parts[2]}`;
+      const { payload } = await jose.compactVerify(compact, remoteSahamatiJwks, { algorithms: validAlgs });
+      if (Buffer.from(payload).toString('utf8') !== rawBody) {
+        throw new Error('JWS payload does not match request body');
       }
     } catch {
       return c.json(
@@ -203,10 +207,14 @@ aaRoutes.post('/fi/request', zValidator('json', AaFiRequestSchema), async (c) =>
 aaRoutes.get('/fi/fetch/:sessionId', async (c) => {
   const user = getCurrentUser(c);
   const sessionId = c.req.param('sessionId');
+  // Only a UUID may go into the gateway URL path (no "../" or extra segments).
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) {
+    return c.json({ errorCode: 'INVALID_SESSION_ID' }, 400);
+  }
 
   if (env.AA_FIU_BASE_URL) {
     try {
-      const fiuRes = await fetch(`${env.AA_FIU_BASE_URL}/FI/fetch/${sessionId}`, {
+      const fiuRes = await fetch(`${env.AA_FIU_BASE_URL}/FI/fetch/${encodeURIComponent(sessionId)}`, {
         headers: {
           'x-fiu-id': 'ZEROTAX_FIU',
           Authorization: `Bearer ${user.userId}`,

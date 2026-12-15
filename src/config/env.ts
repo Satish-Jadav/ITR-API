@@ -103,10 +103,23 @@ if (parseResult.success) {
       SUPABASE_CA_BUCKET: process.env.SUPABASE_CA_BUCKET || 'ca-dossiers',
       ZEROTAX_PAN_BLIND_INDEX_PEPPER: process.env.ZEROTAX_PAN_BLIND_INDEX_PEPPER || 'default-64-byte-pepper-for-dev-only-00000000000000000000000000000000',
       GOOGLE_PLAY_PACKAGE_NAME: process.env.GOOGLE_PLAY_PACKAGE_NAME || 'in.zerotax',
-      ALLOW_PLAY_INTEGRITY_DEV_BYPASS: true,
-      ALLOW_INLINE_VAULT_FALLBACK: true,
+      // A broken config must never switch security checks off.
+      ALLOW_PLAY_INTEGRITY_DEV_BYPASS: false,
+      ALLOW_INLINE_VAULT_FALLBACK: false,
       CRON_SECRET: process.env.CRON_SECRET || 'zerotax-cron-secret-dev-default',
     };
+  }
+}
+
+export const DEFAULT_CRON_SECRET = 'zerotax-cron-secret-dev-default';
+export const DEFAULT_PAN_PEPPER = 'default-64-byte-pepper-for-dev-only-00000000000000000000000000000000';
+
+if (parsedEnv.NODE_ENV === 'production') {
+  if (parsedEnv.ZEROTAX_PAN_BLIND_INDEX_PEPPER === DEFAULT_PAN_PEPPER) {
+    console.error('⚠️ ZEROTAX_PAN_BLIND_INDEX_PEPPER is the public default; set a random secret in production.');
+  }
+  if (parsedEnv.CRON_SECRET === DEFAULT_CRON_SECRET || parsedEnv.CRON_SECRET.length < 32) {
+    console.error('⚠️ CRON_SECRET is unset or weak; cron routes will refuse every request in production.');
   }
 }
 

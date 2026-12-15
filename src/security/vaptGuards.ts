@@ -206,6 +206,29 @@ export const PortalSyncRequestSchema = z
   })
   .strict();
 
+// 7b. Live prefill captured by the app's WebView bridge (signed-in app users only)
+const PrefillTransactionSchema = z
+  .object({
+    grossAmount: z.number().finite().min(0).max(1e12).optional(),
+    tdsWithheld: z.number().finite().min(0).max(1e12).optional(),
+    tdsAmount: z.number().finite().min(0).max(1e12).optional(),
+    category: z.string().max(64).optional(),
+  })
+  .passthrough();
+
+export const PortalIngestPrefillSchema = z
+  .object({
+    pan: z.string().trim().toUpperCase().pipe(z.string().regex(PAN_REGEX)),
+    assessmentYear: z.string().regex(AY_REGEX).default('2026-27'),
+    sourceOrigin: z.string().max(64).optional(),
+    transactions: z.array(PrefillTransactionSchema).max(5000).optional(),
+    recordCount: z.number().int().min(0).max(100_000).optional(),
+    aggregateGrossAmount: z.number().finite().min(0).max(1e13).optional(),
+    aggregateTdsCredit: z.number().finite().min(0).max(1e13).optional(),
+    encryptedPayloadBase64: z.string().max(5_242_880).optional(),
+  })
+  .strict();
+
 // 8. 25-Schema AI Statutory Document Scanners
 export const UniversalScanSchema = z
   .object({

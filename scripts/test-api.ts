@@ -3,6 +3,11 @@ import { app } from '../src/app.js';
 import { scrubVerhoeffAndPan } from '../src/security/verhoeffScrubber.js';
 import { VaultSyncPutSchema } from '../src/security/vaptGuards.js';
 import crypto from 'node:crypto';
+import * as jose from 'jose';
+import { signDpopBoundAccessToken } from '../src/security/dpopVerifier.js';
+import { checkIntegrityPayload } from '../src/security/playIntegrity.js';
+import { isLocalhostOrigin } from '../src/middleware/edgeFirewall.js';
+import { env } from '../src/config/env.js';
 
 console.log('🧪 Running ZeroTax VAPT Security & Route Verification Tests...\n');
 
@@ -17,6 +22,27 @@ function assert(condition: boolean, testName: string) {
     console.error(`  ❌ FAIL: ${testName}`);
     failed++;
   }
+}
+
+// Test-only signed-in device: an ES256 device key, an access token bound to it,
+// and a fresh DPoP proof for each request (RFC 9449).
+async function makeTestDevice(userId: string) {
+  const { privateKey, publicKey } = await jose.generateKeyPair('ES256');
+  const jwk = await jose.exportJWK(publicKey);
+  const jkt = await jose.calculateJwkThumbprint(jwk, 'sha256');
+  const { accessToken } = await signDpopBoundAccessToken(userId, jkt);
+  return async (method: string, path: string): Promise<Record<string, string>> => {
+    const proof = await new jose.SignJWT({
+      htm: method,
+      htu: `http://localhost${path}`,
+      ath: crypto.createHash('sha256').update(accessToken).digest('base64url'),
+      jti: crypto.randomUUID(),
+    })
+      .setProtectedHeader({ alg: 'ES256', typ: 'dpop+jwt', jwk })
+      .setIssuedAt()
+      .sign(privateKey);
+    return { authorization: `DPoP ${accessToken}`, dpop: proof };
+  };
 }
 
 async function runTests() {
@@ -37,6 +63,16 @@ async function runTests() {
   assert(corsRes.status === 403, 'VAPT-12: Reject Browser Origin with 403');
   const corsJson = (await corsRes.json()) as any;
   assert(corsJson.errorCode === 'VAPT_12_BROWSER_ORIGIN_FORBIDDEN', 'Error code is VAPT_12_BROWSER_ORIGIN_FORBIDDEN');
+
+  // Test 2b: a look-alike or *.vercel.app origin is not trusted
+  for (const badOrigin of ['https://evil-zerotax.vercel.app', 'https://localhost.evil.com', 'https://app.zerotax.in.evil.com']) {
+    const r = await app.request('/api/v1/statutory/manifest', { headers: { origin: badOrigin } });
+    assert(r.status === 403 && !r.headers.get('access-control-allow-origin'), `VAPT-12: rejects untrusted origin ${badOrigin}`);
+  }
+  const goodCors = await app.request('/api/v1/statutory/manifest?ay=2026-27', {
+    headers: { origin: 'https://app.zerotax.in', 'x-zerotax-timestamp': String(nowSec) },
+  });
+  assert(goodCors.headers.get('access-control-allow-origin') === 'https://app.zerotax.in', 'VAPT-12: official web origin still allowed');
 
   // Test 3: VAPT-04 - Timestamp clock skew rejection
   const skewRes = await app.request('/api/v1/auth/oauth/challenge', {
@@ -216,29 +252,55 @@ async function runTests() {
   assert(typeof ifscJson.bankName === 'string', 'IFSC resolver returns bank name');
   globalThis.fetch = realFetch;
 
-  // Test 13: Live Prefill Ingestion
+  // Test 13: Live Prefill Ingestion needs a signed-in device and valid input
+  const prefillBody = {
+    pan: 'ABCDE1234F',
+    assessmentYear: '2026-27',
+    sourceOrigin: 'WEBVIEW_TEST_HARNESS',
+    transactions: [
+      { grossAmount: 1200000, tdsWithheld: 85000, category: 'SALARY' },
+      { grossAmount: 18000, tdsWithheld: 0, category: 'SAVINGS_INTEREST' }
+    ]
+  };
+  const prefillUnauthRes = await app.request('/api/v1/portal/ingest-live-prefill', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-zerotax-request-id': 'req-test-prefill-unauth',
+      'x-zerotax-timestamp': String(nowSec),
+    },
+    body: JSON.stringify(prefillBody),
+  });
+  assert(prefillUnauthRes.status === 401, 'POST /api/v1/portal/ingest-live-prefill without DPoP auth returns 401');
+
+  const deviceHeaders = await makeTestDevice('11111111-1111-4111-8111-111111111111');
   const prefillRes = await app.request('/api/v1/portal/ingest-live-prefill', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       'x-zerotax-request-id': 'req-test-prefill-ingest',
       'x-zerotax-timestamp': String(nowSec),
+      ...(await deviceHeaders('POST', '/api/v1/portal/ingest-live-prefill')),
     },
-    body: JSON.stringify({
-      pan: 'ABCDE1234F',
-      assessmentYear: '2026-27',
-      sourceOrigin: 'WEBVIEW_TEST_HARNESS',
-      transactions: [
-        { grossAmount: 1200000, tdsWithheld: 85000, category: 'SALARY' },
-        { grossAmount: 18000, tdsWithheld: 0, category: 'SAVINGS_INTEREST' }
-      ]
-    }),
+    body: JSON.stringify(prefillBody),
   });
-  assert(prefillRes.status === 200, 'POST /api/v1/portal/ingest-live-prefill returns 200');
+  assert(prefillRes.status === 200, 'POST /api/v1/portal/ingest-live-prefill with DPoP auth returns 200');
   const prefillJson = (await prefillRes.json()) as any;
   assert(prefillJson.success === true, 'Live prefill ingestion reports success');
   assert(prefillJson.recordCount === 2, 'Live prefill ingests 2 transactions');
   assert(prefillJson.aggregateGrossAmount === 1218000, 'Aggregate gross correctly summed');
+
+  const prefillBadRes = await app.request('/api/v1/portal/ingest-live-prefill', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-zerotax-request-id': 'req-test-prefill-bad',
+      'x-zerotax-timestamp': String(nowSec),
+      ...(await deviceHeaders('POST', '/api/v1/portal/ingest-live-prefill')),
+    },
+    body: JSON.stringify({ ...prefillBody, assessmentYear: "2026-27'; DROP TABLE users;--", isAdmin: true }),
+  });
+  assert(prefillBadRes.status === 400, 'Live prefill rejects a malformed assessment year and unknown fields');
 
   // Test 14: Return package for user upload (nothing is filed)
   const submitRes = await app.request('/api/v1/portal/submit', {
@@ -335,6 +397,50 @@ async function runTests() {
     });
     assert(forgedRes.status === 401, 'POST /portal/sync rejects a client-made session token with 401');
   }
+
+  // Test 19: Play Integrity payload checks
+  {
+    const now = Date.now();
+    const good = {
+      requestDetails: { nonce: 'n-1', requestPackageName: env.GOOGLE_PLAY_PACKAGE_NAME, timestampMillis: String(now - 1000) },
+      appIntegrity: { appRecognitionVerdict: 'PLAY_RECOGNIZED' },
+      deviceIntegrity: { deviceRecognitionVerdict: ['MEETS_DEVICE_INTEGRITY'] },
+    };
+    assert(checkIntegrityPayload(good, 'n-1', 120_000, now).isValid, 'Play Integrity accepts a fresh, recognized app token');
+    assert(
+      checkIntegrityPayload({ ...good, appIntegrity: { appRecognitionVerdict: 'UNRECOGNIZED_VERSION' } }, 'n-1', 120_000, now).error === 'PLAY_INTEGRITY_APP_NOT_RECOGNIZED',
+      'Play Integrity rejects a repackaged app'
+    );
+    assert(
+      checkIntegrityPayload({ ...good, requestDetails: { ...good.requestDetails, timestampMillis: undefined } }, 'n-1', 120_000, now).isValid === false,
+      'Play Integrity rejects a token with no time'
+    );
+    assert(checkIntegrityPayload(good, 'other-nonce', 120_000, now).isValid === false, 'Play Integrity rejects a wrong nonce');
+  }
+
+  // Test 20: AA webhook can't be faked with any well-formed signature header
+  {
+    const fakeJws = 'eyJhbGciOiJSUzI1NiJ9..ZmFrZS1zaWduYXR1cmU';
+    const r = await app.request('/api/v1/aa/webhook/fi-ready', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-jws-signature': fakeJws, 'x-zerotax-timestamp': String(nowSec) },
+      body: JSON.stringify({ consentId: crypto.randomUUID() }),
+    });
+    assert(r.status === 503 || r.status === 401, 'AA webhook refuses an unverifiable signature');
+  }
+
+  // Test 21: AA fetch only takes a UUID session id
+  {
+    const device = await makeTestDevice('33333333-3333-4333-8333-333333333333');
+    const path = '/api/v1/aa/fi/fetch/..%2F..%2Fadmin';
+    const r = await app.request(path, {
+      headers: { 'x-zerotax-timestamp': String(nowSec), ...(await device('GET', path)) },
+    });
+    assert(r.status === 400 || r.status === 404, 'AA fetch rejects a session id that is not a UUID');
+  }
+
+  // Test 22: localhost check reads the host, not a substring
+  assert(isLocalhostOrigin('http://localhost:3000') && !isLocalhostOrigin('https://localhost.evil.com'), 'Localhost origin check is exact');
 
   console.log(`\n================================================================`);
   console.log(`Test Results: ${passed} Passed, ${failed} Failed`);

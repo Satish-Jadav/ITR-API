@@ -58,48 +58,7 @@ export async function verifyPlayIntegrityToken(
       data: { integrityToken: token },
     });
 
-    const payload = res.data.tokenPayloadExternal;
-    if (!payload) {
-      return { isValid: false, verdictLevel: 'BASIC', error: 'EMPTY_INTEGRITY_PAYLOAD' };
-    }
-
-    // Verify Nonce
-    if (payload.requestDetails?.nonce !== expectedNonce) {
-      return { isValid: false, verdictLevel: 'BASIC', error: 'PLAY_INTEGRITY_NONCE_MISMATCH' };
-    }
-
-    // Verify Token Age (< 120s anti-replay - VAPT Break #4)
-    if (payload.requestDetails?.timestampMillis) {
-      const tokenTime = parseInt(payload.requestDetails.timestampMillis, 10);
-      const ageMs = Date.now() - tokenTime;
-      if (ageMs > maxAgeMs) {
-        return { isValid: false, verdictLevel: 'BASIC', error: 'PLAY_INTEGRITY_TOKEN_EXPIRED_OR_REPLAYED' };
-      }
-    }
-
-    // Verify Package Name
-    if (payload.requestDetails?.requestPackageName !== env.GOOGLE_PLAY_PACKAGE_NAME) {
-      return { isValid: false, verdictLevel: 'BASIC', error: 'PLAY_INTEGRITY_PACKAGE_MISMATCH' };
-    }
-
-    // Verify Device Recognition Verdict
-    const verdicts = payload.deviceIntegrity?.deviceRecognitionVerdict || [];
-    let level: 'STRONG' | 'DEVICE' | 'BASIC' = 'BASIC';
-    if (verdicts.includes('MEETS_STRONG_INTEGRITY')) {
-      level = 'STRONG';
-    } else if (verdicts.includes('MEETS_DEVICE_INTEGRITY')) {
-      level = 'DEVICE';
-    } else if (verdicts.includes('MEETS_BASIC_INTEGRITY')) {
-      level = 'BASIC';
-    } else {
-      return { isValid: false, verdictLevel: 'BASIC', error: 'FAILED_DEVICE_INTEGRITY' };
-    }
-
-    return {
-      isValid: true,
-      verdictLevel: level,
-      packageName: payload.requestDetails?.requestPackageName,
-    };
+    return checkIntegrityPayload(res.data.tokenPayloadExternal, expectedNonce, maxAgeMs);
   } catch (err: any) {
     return {
       isValid: false,
@@ -107,4 +66,65 @@ export async function verifyPlayIntegrityToken(
       error: err.message || 'PLAY_INTEGRITY_DECODE_FAILED',
     };
   }
+}
+
+export interface IntegrityTokenPayload {
+  requestDetails?: { nonce?: string; requestPackageName?: string; timestampMillis?: string };
+  appIntegrity?: { appRecognitionVerdict?: string; certificateSha256Digest?: string[] };
+  deviceIntegrity?: { deviceRecognitionVerdict?: string[] };
+}
+
+/** Checks a decoded Play Integrity payload. Exported for tests. */
+export function checkIntegrityPayload(
+  payload: IntegrityTokenPayload | undefined,
+  expectedNonce: string,
+  maxAgeMs: number = 120_000,
+  now: number = Date.now()
+): PlayIntegrityVerdict {
+  if (!payload) {
+    return { isValid: false, verdictLevel: 'BASIC', error: 'EMPTY_INTEGRITY_PAYLOAD' };
+  }
+
+  if (payload.requestDetails?.nonce !== expectedNonce) {
+    return { isValid: false, verdictLevel: 'BASIC', error: 'PLAY_INTEGRITY_NONCE_MISMATCH' };
+  }
+
+  // The token time is required: a token without one can't be checked for age.
+  const tokenTime = Number.parseInt(payload.requestDetails?.timestampMillis ?? '', 10);
+  if (!Number.isFinite(tokenTime) || now - tokenTime > maxAgeMs || tokenTime - now > 60_000) {
+    return { isValid: false, verdictLevel: 'BASIC', error: 'PLAY_INTEGRITY_TOKEN_EXPIRED_OR_REPLAYED' };
+  }
+
+  if (payload.requestDetails?.requestPackageName !== env.GOOGLE_PLAY_PACKAGE_NAME) {
+    return { isValid: false, verdictLevel: 'BASIC', error: 'PLAY_INTEGRITY_PACKAGE_MISMATCH' };
+  }
+
+  // The app itself must be the build Google Play knows, not a repackaged copy.
+  if (payload.appIntegrity?.appRecognitionVerdict !== 'PLAY_RECOGNIZED') {
+    return { isValid: false, verdictLevel: 'BASIC', error: 'PLAY_INTEGRITY_APP_NOT_RECOGNIZED' };
+  }
+  const expectedCert = env.GOOGLE_PLAY_RELEASE_CERT_SHA256?.replace(/[:\s]/g, '').toLowerCase();
+  if (expectedCert) {
+    const digests = (payload.appIntegrity?.certificateSha256Digest || []).map((d) =>
+      // Google returns base64url; accept hex too so either form can be configured.
+      /^[0-9a-f]{64}$/i.test(d) ? d.toLowerCase() : Buffer.from(d, 'base64url').toString('hex')
+    );
+    if (!digests.includes(expectedCert)) {
+      return { isValid: false, verdictLevel: 'BASIC', error: 'PLAY_INTEGRITY_SIGNING_CERT_MISMATCH' };
+    }
+  }
+
+  const verdicts = payload.deviceIntegrity?.deviceRecognitionVerdict || [];
+  let level: 'STRONG' | 'DEVICE' | 'BASIC';
+  if (verdicts.includes('MEETS_STRONG_INTEGRITY')) {
+    level = 'STRONG';
+  } else if (verdicts.includes('MEETS_DEVICE_INTEGRITY')) {
+    level = 'DEVICE';
+  } else if (verdicts.includes('MEETS_BASIC_INTEGRITY')) {
+    level = 'BASIC';
+  } else {
+    return { isValid: false, verdictLevel: 'BASIC', error: 'FAILED_DEVICE_INTEGRITY' };
+  }
+
+  return { isValid: true, verdictLevel: level, packageName: payload.requestDetails?.requestPackageName };
 }

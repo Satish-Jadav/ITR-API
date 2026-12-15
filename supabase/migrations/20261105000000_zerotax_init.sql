@@ -241,13 +241,7 @@ ON CONFLICT (id) DO UPDATE SET
     file_size_limit = EXCLUDED.file_size_limit,
     public = false;
 
--- Disable public access on storage objects
-CREATE POLICY "Deny public access to ztvault-backups" ON storage.objects
-    FOR ALL
-    TO anon
-    USING (bucket_id != 'ztvault-backups');
-
-CREATE POLICY "Deny public access to ca-dossiers" ON storage.objects
-    FOR ALL
-    TO anon
-    USING (bucket_id != 'ca-dossiers');
+-- No anon storage policy: the buckets are private and only the server, using the
+-- service role, reads or writes them. (Two permissive "deny" policies used to sit
+-- here. Postgres ORs permissive policies, so together they gave anon full access
+-- to both buckets; 20261215000000_security_lockdown.sql drops them.)

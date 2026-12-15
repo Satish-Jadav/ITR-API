@@ -176,7 +176,8 @@ authRoutes.post('/oauth/google-pkce', zValidator('json', GooglePkceExchangeReque
       googleEmail = payload.email;
       googleSub = payload.sub;
     } catch (e: any) {
-      return c.json({ errorCode: 'INVALID_GOOGLE_ID_TOKEN', message: e.message, requestId }, 401);
+      logger.warn('[AUTH] Google ID token rejected', { reason: e?.message, requestId });
+      return c.json({ errorCode: 'INVALID_GOOGLE_ID_TOKEN', message: 'Google sign-in could not be verified.', requestId }, 401);
     }
   } else if (!isTest && !env.GOOGLE_OAUTH_CLIENT_ID) {
     return c.json({ errorCode: 'GOOGLE_OAUTH_CONFIG_MISSING', message: 'GOOGLE_OAUTH_CLIENT_ID must be configured.', requestId }, 500);
@@ -242,7 +243,9 @@ authRoutes.post('/oauth/google-pkce', zValidator('json', GooglePkceExchangeReque
     expiresInSeconds: 900,
     refreshToken: rawRefreshToken,
     refreshExpiresInSeconds: 2592000,
-    serverEd25519OtaPublicKeyHex: env.ZEROTAX_OTA_PUBLIC_KEY_HEX || 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
+    // No fallback: the old default was the public RFC 8032 test-vector key, whose
+    // private half is published, so it must never be offered as a trust anchor.
+    serverEd25519OtaPublicKeyHex: env.ZEROTAX_OTA_PUBLIC_KEY_HEX || null,
   });
 });
 
@@ -278,6 +281,18 @@ authRoutes.post('/token/refresh', zValidator('json', RefreshTokenRequestSchema),
       },
       401
     );
+  }
+
+  // 1b. A suspended or deleted (DPDP-shredded) account gets no new tokens.
+  const statusRows = await queryDb<{ account_status: string }>(
+    `SELECT account_status FROM users WHERE user_id = $1::uuid`,
+    [session.user_id]
+  );
+  if (statusRows.length === 0 || statusRows[0].account_status !== 'ACTIVE') {
+    await queryDb(`UPDATE auth_refresh_sessions SET is_revoked = TRUE WHERE token_family_id = $1`, [
+      session.token_family_id,
+    ]);
+    return c.json({ errorCode: 'ACCOUNT_NOT_ACTIVE', requestId }, 403);
   }
 
   // 2. Compromise reuse detection: if token is already rotated or revoked, revoke the ENTIRE family!
