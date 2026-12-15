@@ -10,10 +10,10 @@ import {
 } from '../security/vaptGuards.js';
 import { authGuard, getCurrentUser } from '../middleware/authGuard.js';
 import { logger } from '../config/logger.js';
+import { rateLimit, clientIpOf, jsonField } from '../middleware/rateLimit.js';
 import { queryDb } from '../config/supabase.js';
 import {
   PortalDriverService,
-  ipOtpRequests,
   devInMemorySessions,
 } from '../services/portalDriverService.js';
 import { z } from 'zod';
@@ -60,29 +60,25 @@ portalRoutes.get('/pan/:pan/verify', async (c) => {
  * No ERI gateway is configured: the user signs in on the ITD portal themselves.
  * Enforces a strict 60-second rate-limiting cooldown per PAN.
  */
-portalRoutes.post('/otp/request', zValidator('json', PortalOtpRequestSchema), async (c) => {
+// OTP limits: per client IP (taken by the edge firewall from the platform's own
+// header) and per PAN, counted across all server instances.
+const otpRequestIpLimit = rateLimit({
+  bucket: 'otp_request_ip', limit: 10, windowMs: 5 * 60_000, key: clientIpOf,
+  message: 'Too many OTP requests from this network. Please wait 5 minutes before trying again.',
+});
+const otpRequestPanLimit = rateLimit({
+  bucket: 'otp_request_pan', limit: 5, windowMs: 15 * 60_000, key: (c) => jsonField(c, 'pan'),
+  message: 'Too many OTP requests for this PAN. Please wait 15 minutes before trying again.',
+});
+const otpVerifyIpLimit = rateLimit({ bucket: 'otp_verify_ip', limit: 20, windowMs: 5 * 60_000, key: clientIpOf });
+const otpVerifyPanLimit = rateLimit({
+  bucket: 'otp_verify_pan', limit: 10, windowMs: 15 * 60_000, key: (c) => jsonField(c, 'pan'),
+});
+
+portalRoutes.post('/otp/request', otpRequestIpLimit, otpRequestPanLimit, zValidator('json', PortalOtpRequestSchema), async (c) => {
   const body = c.req.valid('json');
   const pan = body.pan.toUpperCase();
-  const now = Date.now();
-
-  // Enforce IP-level rate-limiting (max 10 OTP requests per 5 minutes per IP)
-  const clientIp = c.req.header('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
-  const ipRecord = ipOtpRequests.get(clientIp);
-  if (ipRecord && ipRecord.resetAt > now) {
-    if (ipRecord.count >= 10) {
-      return c.json(
-        {
-          success: false,
-          errorCode: 'TOO_MANY_OTP_REQUESTS_FROM_IP',
-          message: 'Too many OTP requests from this network. Please wait 5 minutes before trying again.',
-        },
-        429
-      );
-    }
-    ipRecord.count += 1;
-  } else {
-    ipOtpRequests.set(clientIp, { count: 1, resetAt: now + 5 * 60 * 1000 });
-  }
+  const clientIp = clientIpOf(c);
 
   try {
     const result = await PortalDriverService.requestPrefillOtp(pan, body.purpose, clientIp);
@@ -126,7 +122,7 @@ portalRoutes.post('/otp/request', zValidator('json', PortalOtpRequestSchema), as
  * Validates the 6-digit OTP entered by the user.
  * No ERI gateway is configured: the user signs in on the ITD portal themselves.
  */
-portalRoutes.post('/otp/verify', zValidator('json', PortalOtpVerifySchema), async (c) => {
+portalRoutes.post('/otp/verify', otpVerifyIpLimit, otpVerifyPanLimit, zValidator('json', PortalOtpVerifySchema), async (c) => {
   const body = c.req.valid('json');
   const pan = body.pan.toUpperCase();
   const txnId = body.txnId;

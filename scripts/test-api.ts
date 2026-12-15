@@ -8,6 +8,8 @@ import { signDpopBoundAccessToken } from '../src/security/dpopVerifier.js';
 import { checkIntegrityPayload } from '../src/security/playIntegrity.js';
 import { isLocalhostOrigin } from '../src/middleware/edgeFirewall.js';
 import { env } from '../src/config/env.js';
+import { Hono } from 'hono';
+import { rateLimit, MemoryRateLimitStore } from '../src/middleware/rateLimit.js';
 
 console.log('🧪 Running ZeroTax VAPT Security & Route Verification Tests...\n');
 
@@ -441,6 +443,59 @@ async function runTests() {
 
   // Test 22: localhost check reads the host, not a substring
   assert(isLocalhostOrigin('http://localhost:3000') && !isLocalhostOrigin('https://localhost.evil.com'), 'Localhost origin check is exact');
+
+  // Test 23: rate limiter blocks past the limit, per key
+  {
+    const mini = new Hono();
+    mini.post('/x', rateLimit({ bucket: 'unit', limit: 3, windowMs: 60_000, store: new MemoryRateLimitStore(), key: (c) => c.req.header('k') || null }), (c) => c.text('ok'));
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push((await mini.request('/x', { method: 'POST', headers: { k: 'a' } })).status);
+    assert(codes.join(',') === '200,200,200,429', 'Rate limiter allows 3 then returns 429');
+    const blocked = await mini.request('/x', { method: 'POST', headers: { k: 'a' } });
+    assert(Number(blocked.headers.get('retry-after')) > 0, 'Rate limited response has Retry-After');
+    assert((await mini.request('/x', { method: 'POST', headers: { k: 'b' } })).status === 200, 'Another key has its own count');
+    assert((await mini.request('/x', { method: 'POST' })).status === 200, 'Requests with no key skip the limiter');
+  }
+
+  // Test 24: sign-in endpoints are rate limited per client IP
+  {
+    const ipHeaders = { 'content-type': 'application/json', 'x-zerotax-timestamp': String(nowSec), 'x-vercel-forwarded-for': '203.0.113.24' };
+    let last = 0;
+    for (let i = 0; i < 21; i++) {
+      last = (await app.request('/api/v1/auth/oauth/challenge', { method: 'POST', headers: ipHeaders, body: '{}' })).status;
+    }
+    assert(last === 429, 'POST /auth/oauth/challenge returns 429 after 20 requests a minute from one IP');
+    const otherIp = await app.request('/api/v1/auth/oauth/challenge', {
+      method: 'POST', headers: { ...ipHeaders, 'x-vercel-forwarded-for': '203.0.113.25' }, body: '{}',
+    });
+    assert(otherIp.status !== 429, 'Another IP is not blocked');
+    let refreshLast = 0;
+    for (let i = 0; i < 31; i++) {
+      refreshLast = (await app.request('/api/v1/auth/token/refresh', { method: 'POST', headers: { ...ipHeaders, 'x-vercel-forwarded-for': '203.0.113.26' }, body: '{}' })).status;
+    }
+    assert(refreshLast === 429, 'POST /auth/token/refresh returns 429 after 30 requests a minute');
+  }
+
+  // Test 25: OTP requests are limited per PAN even from many IPs (fake test PAN)
+  {
+    let last = 0;
+    for (let i = 0; i < 6; i++) {
+      last = (await app.request('/api/v1/portal/otp/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-zerotax-timestamp': String(nowSec), 'x-vercel-forwarded-for': `198.51.100.${i + 1}` },
+        body: JSON.stringify({ pan: 'ZZZZZ9999Z', txnId: 'x', otp: 'abc' }),
+      })).status;
+    }
+    assert(last !== 429, 'OTP verify allows a few attempts per PAN');
+    for (let i = 6; i < 11; i++) {
+      last = (await app.request('/api/v1/portal/otp/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-zerotax-timestamp': String(nowSec), 'x-vercel-forwarded-for': `198.51.100.${i + 1}` },
+        body: JSON.stringify({ pan: 'zzzzz9999z', txnId: 'x', otp: 'abc' }),
+      })).status;
+    }
+    assert(last === 429, 'OTP verify returns 429 after 10 attempts for one PAN, whatever the IP or letter case');
+  }
 
   console.log(`\n================================================================`);
   console.log(`Test Results: ${passed} Passed, ${failed} Failed`);

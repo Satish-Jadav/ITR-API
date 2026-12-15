@@ -16,8 +16,15 @@ import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { authGuard, getCurrentUser } from '../middleware/authGuard.js';
 import { logSecurityAuditEvent } from '../services/auditService.js';
+import { rateLimit, clientIpOf } from '../middleware/rateLimit.js';
 
 export const authRoutes = new Hono();
+
+// Sign-in endpoints are limited per client IP so they can't be used to hammer
+// Google token checks, Play Integrity or refresh-token guessing.
+const challengeLimit = rateLimit({ bucket: 'auth_challenge', limit: 20, windowMs: 60_000, key: clientIpOf });
+const signInLimit = rateLimit({ bucket: 'auth_signin', limit: 10, windowMs: 60_000, key: clientIpOf });
+const refreshLimit = rateLimit({ bucket: 'auth_refresh', limit: 30, windowMs: 60_000, key: clientIpOf });
 
 // In-memory fallback map for dev & automated test runs when Postgres is offline
 const devInMemoryChallenges = new Map<
@@ -47,7 +54,7 @@ function encryptEmailAesGcm(email: string, pepperHex: string): Buffer {
 /**
  * 1. POST /api/v1/auth/oauth/challenge (Distributed Serverless PKCE Storage in Postgres)
  */
-authRoutes.post('/oauth/challenge', zValidator('json', PkceChallengeRequestSchema), async (c) => {
+authRoutes.post('/oauth/challenge', challengeLimit, zValidator('json', PkceChallengeRequestSchema), async (c) => {
   const body = c.req.valid('json');
   const authSessionId = crypto.randomUUID();
   const playIntegrityNonce = crypto.randomBytes(32).toString('base64url');
@@ -96,7 +103,7 @@ authRoutes.post('/oauth/challenge', zValidator('json', PkceChallengeRequestSchem
 /**
  * 2. POST /api/v1/auth/oauth/google-pkce
  */
-authRoutes.post('/oauth/google-pkce', zValidator('json', GooglePkceExchangeRequestSchema), async (c) => {
+authRoutes.post('/oauth/google-pkce', signInLimit, zValidator('json', GooglePkceExchangeRequestSchema), async (c) => {
   const body = c.req.valid('json');
   const requestId = (c.get as any)('requestId') || crypto.randomUUID();
 
@@ -252,7 +259,7 @@ authRoutes.post('/oauth/google-pkce', zValidator('json', GooglePkceExchangeReque
 /**
  * 3. POST /api/v1/auth/token/refresh (API-VAPT-06: Atomic rotation & expiration enforcement)
  */
-authRoutes.post('/token/refresh', zValidator('json', RefreshTokenRequestSchema), async (c) => {
+authRoutes.post('/token/refresh', refreshLimit, zValidator('json', RefreshTokenRequestSchema), async (c) => {
   const body = c.req.valid('json');
   const requestId = (c.get as any)('requestId') || crypto.randomUUID();
 

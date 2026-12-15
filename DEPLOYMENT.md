@@ -56,7 +56,7 @@ npm run db:studio
 ### Option B: Via Supabase SQL Editor
 1. In the Supabase Dashboard, click on **SQL Editor** in the left sidebar.
 2. Click **New query**, paste the entire contents of [`supabase/migrations/20261105000000_zerotax_init.sql`](file:///d:/projects/ITR-API/supabase/migrations/20261105000000_zerotax_init.sql), and click **Run**.
-3. Run each other file in `supabase/migrations/` the same way, in date order. **`20261215000000_security_lockdown.sql` is required on every existing project:** it turns on row level security for all tables (so the public anon key can't read them through the Supabase Data API) and drops two storage policies that let anyone read and delete vault backups.
+3. Run each other file in `supabase/migrations/` the same way, in date order. **`20261215000000_security_lockdown.sql` is required on every existing project:** it turns on row level security for all tables (so the public anon key can't read them through the Supabase Data API) and drops two storage policies that let anyone read and delete vault backups. `20261215000100_auth_rate_limits.sql` adds the table that login and OTP rate limits count in; without it the limits still work, but each server instance counts on its own.
 4. Open another **New query**, paste the contents of [`supabase/seed/statutory_ay2026_27.sql`](file:///d:/projects/ITR-API/supabase/seed/statutory_ay2026_27.sql), and click **Run**.
    - This seeds the AY 2026-27 OTA rules bundle (CII 376, Section 87A rebate, standard deduction ₹75,000), SBI TTBR rates, Jan 31 2018 grandfathered equity FMVs, and RBI IFSC codes.
 
