@@ -30,14 +30,14 @@ export default function Step2Income({ income, profile, onChange, onNext, onPrev 
           <div>
             <div className="flex items-center space-x-2">
               <h3 className="text-sm sm:text-base font-bold text-white">
-                Live AIS &amp; Form 16 Pre-Reconciled (AY {profile.assessmentYear})
+                Income Details (AY {profile.assessmentYear})
               </h3>
               <span className="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/30 font-bold">
-                100% Zero-Variance
+                Check against AIS
               </span>
             </div>
             <p className="text-xs text-emerald-300/90 mt-0.5">
-              CBDT e-Filing database sync complete for FY {profile.financialYear}. Form 26AS TDS credits match employer quarterly returns.
+              Figures for FY {profile.financialYear} as entered. Check them against your AIS and Form 26AS on the e-Filing portal before you file.
             </p>
           </div>
         </div>

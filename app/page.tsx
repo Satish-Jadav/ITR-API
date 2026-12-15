@@ -164,10 +164,10 @@ export default function FilingWizardPage() {
                 </span>
               </div>
               <h1 className="text-base sm:text-xl font-extrabold text-white tracking-tight">
-                Direct-to-CBDT Tax Optimizer &amp; Instant e-Filing
+                Tax Optimizer &amp; Return Preparation
               </h1>
               <p className="text-xs text-slate-300 mt-0.5 max-w-2xl">
-                Pre-filled from Form 16, AIS &amp; Form 26AS for FY {profile.financialYear}. Real-time Section 115BAC New vs. Old Regime showdown with instant bank refund credit.
+                Pre-filled from Form 16, AIS &amp; Form 26AS for FY {profile.financialYear}. Real-time Section 115BAC New vs. Old Regime comparison, ready for you to file on the e-Filing portal.
               </p>
             </div>
 
@@ -385,7 +385,7 @@ export default function FilingWizardPage() {
                 }}
                 className="w-full mt-2 py-2.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-bold text-xs rounded-xl flex items-center justify-center space-x-1.5 shadow-md shadow-emerald-500/20 active:scale-95 transition-all"
               >
-                <span>{activeStep < 4 ? 'Review & Compare Regimes' : `e-Verify & Transmit (AY ${profile.assessmentYear})`}</span>
+                <span>{activeStep < 4 ? 'Review & Compare Regimes' : `Review & Download (AY ${profile.assessmentYear})`}</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
 

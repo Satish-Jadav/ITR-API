@@ -1,8 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ShieldCheck, CheckCircle2, AlertCircle, X, Download, FileText, Lock, Sparkles, Building2, BadgeCheck } from 'lucide-react';
+import { ShieldCheck, CheckCircle2, X, Download, FileText, Lock, ExternalLink } from 'lucide-react';
 import { TaxPayerProfile, RegimeComparison, IncomeDetails } from '../types';
+
+const PORTAL_STEPS = [
+  'Sign in at eportal.incometax.gov.in with your own PAN and password.',
+  'Go to e-File > Income Tax Returns > File Income Tax Return and pick this assessment year.',
+  'Check the pre-filled data against this summary, correct anything that differs, and submit.',
+  'e-Verify within 30 days (Aadhaar OTP, net banking or EVC), or post the signed ITR-V to CPC Bengaluru.',
+];
 
 interface FinalApprovalModalProps {
   isOpen: boolean;
@@ -20,11 +27,11 @@ export default function FinalApprovalModal({
   income,
 }: FinalApprovalModalProps) {
   const [agreed, setAgreed] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [filedReceipt, setFiledReceipt] = useState<{
-    ackNumber: string;
-    timestamp: string;
-    hash: string;
+  const [preparing, setPreparing] = useState(false);
+  const [prepared, setPrepared] = useState<{
+    fileName: string;
+    preparedAt: string;
+    sha256: string;
     ay: string;
     section: string;
   } | null>(null);
@@ -35,23 +42,50 @@ export default function FinalApprovalModal({
   const selectedRegimeData = isNew ? regime.newRegime : regime.oldRegime;
   const isITRU = profile.filingSection === '139(8A)';
 
-  const handleTransmit = async () => {
-    if (!agreed || submitting) return;
-    setSubmitting(true);
-
+  // Nothing here files a return. ZeroTax prepares a computation summary on
+  // this device; the taxpayer files it themselves on the ITD e-Filing portal.
+  const handlePrepare = async () => {
+    if (!agreed || preparing) return;
+    setPreparing(true);
     try {
-      // Dispatch to portal/compliance API if available
-      await new Promise((r) => setTimeout(r, 1400)); // Statutory transmission handshake
+      const summary = {
+        kind: 'ZEROTAX_COMPUTATION_SUMMARY',
+        note: 'Not an ITR filing and not the ITD schema JSON. Use these figures to file on https://eportal.incometax.gov.in.',
+        assessmentYear: profile.assessmentYear,
+        financialYear: profile.financialYear,
+        filingSection: profile.filingSection,
+        pan: profile.pan,
+        name: profile.name,
+        recommendedRegime: regime.recommended,
+        grossSalary: income.grossSalary,
+        taxableIncome: selectedRegimeData.taxableIncome,
+        totalTaxPayable: selectedRegimeData.totalTaxPayable,
+        itrUAdditionalTax: isITRU ? regime.itrUAdditionalTax ?? 0 : undefined,
+        refundAccount: { bank: profile.bankName, accountMasked: profile.bankAccountMasked },
+        portalSteps: PORTAL_STEPS,
+        preparedAt: new Date().toISOString(),
+      };
+      const json = JSON.stringify(summary, null, 2);
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(json));
+      const sha256 = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      const fileName = `ZeroTax_Computation_AY${profile.assessmentYear}_${profile.pan}.json`;
 
-      setFiledReceipt({
-        ackNumber: `ACK/${profile.assessmentYear.replace('-', '')}/${Math.floor(1000000000 + Math.random() * 9000000000)}`,
-        timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
-        hash: `SHA256:${Math.random().toString(36).substring(2, 15).toUpperCase()}`,
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+
+      setPrepared({
+        fileName,
+        preparedAt: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
+        sha256,
         ay: profile.assessmentYear,
         section: profile.filingSection,
       });
     } finally {
-      setSubmitting(false);
+      setPreparing(false);
     }
   };
 
@@ -67,7 +101,7 @@ export default function FinalApprovalModal({
             </div>
             <div>
               <h3 className="text-base font-bold text-white tracking-tight">
-                CBDT Direct-Transmission Approval
+                Review &amp; Download Your Return Figures
               </h3>
               <p className="text-xs text-slate-400">
                 Assessment Year {profile.assessmentYear} (FY {profile.financialYear}) • u/s {profile.filingSection}
@@ -84,13 +118,13 @@ export default function FinalApprovalModal({
 
         {/* Content Body */}
         <div className="p-5 sm:p-6 space-y-4">
-          {!filedReceipt ? (
+          {!prepared ? (
             <>
               {/* Security Banner */}
               <div className="bg-amber-950/30 border border-amber-800/40 rounded-2xl p-3.5 flex items-start space-x-3">
                 <Lock className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
                 <p className="text-xs text-amber-200/90 leading-relaxed">
-                  <strong className="text-amber-100">Statutory Mandate:</strong> Submissions to the Income Tax Department portal under <strong>Section {profile.filingSection}</strong> require explicit taxpayer digital sign-off.
+                  <strong className="text-amber-100">Not filed yet:</strong> ZeroTax does not send your return to the Income Tax Department. You file it yourself on the e-Filing portal under <strong>Section {profile.filingSection}</strong> and e-verify it there.
                 </p>
               </div>
 
@@ -147,7 +181,7 @@ export default function FinalApprovalModal({
                   className="w-4 h-4 mt-0.5 rounded border-slate-700 text-emerald-500 focus:ring-emerald-500 bg-slate-900"
                 />
                 <span className="text-xs text-slate-300 leading-relaxed">
-                  I, <strong>{profile.name}</strong>, holding PAN <strong>{profile.pan}</strong>, hereby verify and approve the final return computation for <strong>AY {profile.assessmentYear}</strong>. I authorize ZeroTax to digitally package and transmit this return to the CBDT e-Filing portal under <strong>Section {profile.filingSection}</strong>.
+                  I have checked these figures for <strong>AY {profile.assessmentYear}</strong>. I understand ZeroTax only prepares a summary on this device, and that I file and e-verify the return myself on the Income Tax e-Filing portal.
                 </span>
               </label>
 
@@ -160,73 +194,74 @@ export default function FinalApprovalModal({
                   Cancel
                 </button>
                 <button
-                  onClick={handleTransmit}
-                  disabled={!agreed || submitting}
+                  onClick={handlePrepare}
+                  disabled={!agreed || preparing}
                   className="px-6 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-40 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xl shadow-emerald-600/25 transition-all flex items-center space-x-2"
                 >
-                  {submitting ? (
+                  {preparing ? (
                     <>
                       <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      <span>Transmitting to CBDT...</span>
+                      <span>Preparing file...</span>
                     </>
                   ) : (
                     <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Approve &amp; Transmit Return (AY {profile.assessmentYear})</span>
+                      <Download className="w-4 h-4" />
+                      <span>Download Summary (AY {profile.assessmentYear})</span>
                     </>
                   )}
                 </button>
               </div>
             </>
           ) : (
-            /* Filing Success Screen */
+            /* Prepared (not filed) screen */
             <div className="py-4 text-center space-y-4">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border-2 border-emerald-500/50 flex items-center justify-center text-emerald-400 mx-auto shadow-xl shadow-emerald-500/20">
-                <CheckCircle2 className="w-9 h-9" />
+              <div className="w-16 h-16 rounded-2xl bg-sky-500/20 border-2 border-sky-500/50 flex items-center justify-center text-sky-400 mx-auto shadow-xl shadow-sky-500/20">
+                <FileText className="w-9 h-9" />
               </div>
               <div>
                 <h4 className="text-lg font-black text-white">
-                  AY {filedReceipt.ay} Return Transmitted to CBDT!
+                  AY {prepared.ay} summary downloaded
                 </h4>
                 <p className="text-xs text-slate-400 mt-1">
-                  Your return has been received by the Centralized Processing Centre (CPC), Bengaluru under Section {filedReceipt.section}.
+                  Your return is not filed yet. Finish these steps on the e-Filing portal under Section {prepared.section}.
                 </p>
               </div>
 
+              <ol className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-xs text-left space-y-2 list-decimal list-inside text-slate-300">
+                {PORTAL_STEPS.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+
               <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-xs text-left space-y-2.5">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Acknowledgement No:</span>
-                  <span className="font-mono font-bold text-emerald-400">{filedReceipt.ackNumber}</span>
+                  <span className="text-slate-400">File:</span>
+                  <span className="font-mono text-slate-200 break-all">{prepared.fileName}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Assessment Year:</span>
-                  <span className="font-mono font-semibold text-white">AY {filedReceipt.ay}</span>
+                  <span className="text-slate-400">Prepared:</span>
+                  <span className="font-mono text-slate-200">{prepared.preparedAt}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Filing Timestamp:</span>
-                  <span className="font-mono text-slate-200">{filedReceipt.timestamp}</span>
+                  <span className="text-slate-400">Status:</span>
+                  <span className="text-amber-300 font-bold">Not filed. Not e-verified.</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">e-Verification Status:</span>
-                  <span className="text-emerald-400 font-bold flex items-center space-x-1">
-                    <BadgeCheck className="w-3.5 h-3.5" />
-                    <span>Pre-Verified via Aadhaar OTP</span>
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Audit Hash:</span>
-                  <span className="font-mono text-[10px] text-slate-400">{filedReceipt.hash}</span>
+                  <span className="text-slate-400">SHA-256:</span>
+                  <span className="font-mono text-[10px] text-slate-400 break-all">{prepared.sha256}</span>
                 </div>
               </div>
 
               <div className="pt-2 flex items-center justify-center space-x-3">
-                <button
-                  onClick={() => alert(`ITR-V Acknowledgement ${filedReceipt.ackNumber} downloaded!`)}
+                <a
+                  href="https://eportal.incometax.gov.in"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl flex items-center space-x-2 transition-colors border border-slate-700"
                 >
-                  <Download className="w-4 h-4" />
-                  <span>Download ITR-V Form</span>
-                </button>
+                  <ExternalLink className="w-4 h-4" />
+                  <span>Open e-Filing Portal</span>
+                </a>
                 <button
                   onClick={onClose}
                   className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl transition-colors"

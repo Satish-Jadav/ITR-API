@@ -298,7 +298,7 @@ export default function Step1Identity({ profile, onChange, onNext }: Step1Props)
             </div>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
-          <p className="text-[11px] text-emerald-400 mt-2 px-0.5">Direct CBDT ECS refund credit enabled</p>
+          <p className="text-[11px] text-emerald-400 mt-2 px-0.5">Pre-validate this account on the e-Filing portal to receive refunds</p>
         </div>
       </div>
 

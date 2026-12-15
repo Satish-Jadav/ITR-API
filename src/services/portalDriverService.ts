@@ -55,12 +55,14 @@ export class PortalDriverService {
       capabilities: {
         prefillOtp: false,
         prefillDirectFetch: false,
-        directFiling: true,
-        everify: true,
+        // This service never transmits a return to the ITD portal and cannot
+        // e-verify one. It prepares the return JSON for the user to upload.
+        directFiling: false,
+        everify: false,
         inAppSessionCapture: true,
         offlineUtilityJsonUpload: true,
       },
-      description: 'Zero-Cost In-App Direct Driver active. Direct official citizen sync via eportal.incometax.gov.in & offline utility upload.',
+      description: 'Prepares the ITR JSON for you to upload yourself on eportal.incometax.gov.in (e-File > Income Tax Returns > File Income Tax Return > Upload JSON), then e-verify there. Nothing is filed by this service.',
     };
   }
 
@@ -155,7 +157,8 @@ export class PortalDriverService {
         driver: 'IN_APP_LIVE_DRIVER',
         txnId,
         verificationToken: mem.verificationToken,
-        cpcVerificationRef: mem.cpcVerificationRef || `CPC/EVC/2026-27/${crypto.randomInt(1000000, 9999999)}`,
+        // Only pass on a reference that was really issued; never invent one.
+        cpcVerificationRef: mem.cpcVerificationRef || undefined,
         verifiedAtIso: new Date().toISOString(),
         message: 'Session verified successfully.',
       };
@@ -166,61 +169,95 @@ export class PortalDriverService {
     throw error;
   }
 
+  /**
+   * Builds the return package for the user to upload on the ITD e-Filing portal.
+   *
+   * This does NOT file anything. There is no ERI gateway behind this service,
+   * so it never returns an acknowledgement number. The ITD issues the real
+   * acknowledgement only after the user uploads the JSON and submits it on
+   * eportal.incometax.gov.in.
+   */
   public static async submitReturn(
     pan: string,
     ay: string,
     parsedCbdtPayload: any,
     _bankAccount?: any
-  ): Promise<{
-    success: boolean;
-    driver: PortalDriverType;
-    pan: string;
-    assessmentYear: string;
-    ackNumber: string;
-    filingDate: string;
-    cbdtJsonPayload: any;
-    token?: string;
-    message: string;
-  }> {
-    const ackNumber = `ITR${ay.replace('-', '')}${crypto.randomInt(10000000, 99999999)}`;
-    logger.info(`[IN-APP SUBMIT] Generated official CBDT JSON return package for PAN ${pan} AY ${ay}`);
+  ): Promise<ReturnPackageResponse> {
+    const itrForm = detectItrForm(parsedCbdtPayload);
+    const json = JSON.stringify(parsedCbdtPayload);
+    const sha256 = crypto.createHash('sha256').update(json).digest('hex');
+    logger.info(`[RETURN PACKAGE] Prepared ${itrForm} JSON for AY ${ay} (not filed; user uploads it on the portal)`);
     return {
       success: true,
       driver: 'IN_APP_LIVE_DRIVER',
+      status: 'READY_FOR_UPLOAD',
+      filingMode: 'USER_UPLOAD',
+      filed: false,
       pan,
       assessmentYear: ay,
-      ackNumber,
-      filingDate: new Date().toISOString(),
+      itrForm,
+      fileName: `${itrForm}_AY${ay}_${pan}.json`,
+      sha256,
+      preparedAtIso: new Date().toISOString(),
       cbdtJsonPayload: parsedCbdtPayload,
-      message: `CBDT JSON package ready for AY ${ay}. Ready for 1-click submission via ItdLivePortalSyncModal or official portal upload.`,
+      uploadSteps: PORTAL_UPLOAD_STEPS,
+      message: `Your ${itrForm} JSON for AY ${ay} is ready. It has not been filed. Upload it on the Income Tax e-Filing portal, submit it there, then e-verify within 30 days.`,
     };
   }
 
+  /**
+   * e-Verification can only happen on the ITD portal (or by sending a signed
+   * ITR-V to CPC). This service cannot do it, so it says so instead of
+   * returning a made-up "verified" status.
+   */
   public static async eVerifyReturn(
-    pan: string,
-    ackNo: string,
+    _pan: string,
+    _ackNo: string,
     _otp: string,
     _evcType: string = 'AADHAAR_OTP'
-  ): Promise<{
-    success: boolean;
-    driver: PortalDriverType;
-    pan: string;
-    ackNumber: string;
-    cpcVerificationRef: string;
-    status: string;
-    verifiedAtIso: string;
-    message: string;
-  }> {
-    const cpcVerificationRef = `EVC/${pan}/${crypto.randomInt(100000, 999999)}`;
-    return {
-      success: true,
-      driver: 'IN_APP_LIVE_DRIVER',
-      pan,
-      ackNumber: ackNo,
-      cpcVerificationRef,
-      status: 'SUCCESSFULLY_EVERIFIED',
-      verifiedAtIso: new Date().toISOString(),
-      message: 'ITR Return e-Verified successfully.',
-    };
+  ): Promise<never> {
+    const error: any = new Error(
+      'e-Verification is done on eportal.incometax.gov.in (e-File > e-Verify ITR) after you upload and submit your return. This service cannot e-verify a return.'
+    );
+    error.statusCode = 409;
+    error.errorCode = 'EVERIFY_ON_PORTAL_ONLY';
+    throw error;
   }
+}
+
+export interface ReturnPackageResponse {
+  success: boolean;
+  driver: PortalDriverType;
+  status: 'READY_FOR_UPLOAD';
+  filingMode: 'USER_UPLOAD';
+  filed: false;
+  pan: string;
+  assessmentYear: string;
+  itrForm: string;
+  fileName: string;
+  sha256: string;
+  preparedAtIso: string;
+  cbdtJsonPayload: any;
+  uploadSteps: string[];
+  message: string;
+}
+
+export const PORTAL_UPLOAD_STEPS: string[] = [
+  'Sign in at https://eportal.incometax.gov.in with your own PAN and password.',
+  'Go to e-File > Income Tax Returns > File Income Tax Return.',
+  'Choose the assessment year, the Online/Offline mode "Offline", and the same ITR form.',
+  'Upload the downloaded JSON file, review the figures the portal shows, and submit.',
+  'e-Verify within 30 days (Aadhaar OTP, net banking, or EVC), or post the signed ITR-V to CPC Bengaluru.',
+];
+
+export function detectItrForm(payload: any): string {
+  for (const key of ['ITR1', 'ITR2', 'ITR3', 'ITR4']) {
+    if (payload && typeof payload === 'object' && key in payload) return key;
+  }
+  if (payload?.ITR && typeof payload.ITR === 'object') {
+    for (const key of ['ITR1', 'ITR2', 'ITR3', 'ITR4']) {
+      if (key in payload.ITR) return key;
+    }
+  }
+  return 'ITR';
 }

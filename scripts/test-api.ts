@@ -224,7 +224,7 @@ async function runTests() {
   assert(prefillJson.recordCount === 2, 'Live prefill ingests 2 transactions');
   assert(prefillJson.aggregateGrossAmount === 1218000, 'Aggregate gross correctly summed');
 
-  // Test 14: CBDT Submission Router
+  // Test 14: Return package for user upload (nothing is filed)
   const submitRes = await app.request('/api/v1/portal/submit', {
     method: 'POST',
     headers: {
@@ -245,9 +245,12 @@ async function runTests() {
   });
   assert(submitRes.status === 200, 'POST /api/v1/portal/submit returns 200');
   const submitJson = (await submitRes.json()) as any;
-  assert(submitJson.success === true, 'Submission reports success');
-  assert(!!submitJson.ackNumber || !!submitJson.verificationStatus, 'Submission returns ackNumber or verificationStatus');
-  assert(!!submitJson.driver, 'Submission includes active driver identification');
+  assert(submitJson.success === true, 'Return package is prepared');
+  assert(submitJson.status === 'READY_FOR_UPLOAD' && submitJson.filed === false, 'Package says it is ready for upload and not filed');
+  assert(submitJson.ackNumber === undefined, 'No acknowledgement number is invented');
+  assert(submitJson.itrForm === 'ITR1' && submitJson.fileName === 'ITR1_AY2026-27_ABCDE1234F.json', 'Package names the ITR form and file');
+  assert(/^[0-9a-f]{64}$/.test(submitJson.sha256), 'Package includes a SHA-256 of the JSON');
+  assert(Array.isArray(submitJson.uploadSteps) && submitJson.uploadSteps.length >= 4, 'Package includes portal upload steps');
 
   // Test 15: Portal Driver Status & Priority Routing
   const driverStatusRes = await app.request('/api/v1/portal/driver-status', {
@@ -259,6 +262,7 @@ async function runTests() {
   assert(driverStatusJson.success === true, 'Driver status reports success');
   assert(['QUICKO_ERI', 'CBDT_DIRECT_ERI', 'IN_APP_LIVE_DRIVER'].includes(driverStatusJson.activeDriver), 'Active driver is one of QUICKO_ERI, CBDT_DIRECT_ERI, IN_APP_LIVE_DRIVER');
   assert(driverStatusJson.inAppDriverActive === true, 'In-App Live Driver is active as resilient fallback');
+  assert(driverStatusJson.capabilities.directFiling === false && driverStatusJson.capabilities.everify === false, 'Driver status does not claim direct filing or e-verify');
   assert(Array.isArray(driverStatusJson.priorityOrder) && driverStatusJson.priorityOrder.length > 0, 'Priority order contains active drivers');
 
   // Test 16: Portal e-Verification Router
@@ -276,11 +280,10 @@ async function runTests() {
       evcType: 'AADHAAR_OTP',
     }),
   });
-  assert(everifyRes.status === 200, 'POST /api/v1/portal/everify returns 200');
+  assert(everifyRes.status === 409, 'POST /api/v1/portal/everify returns 409');
   const everifyJson = (await everifyRes.json()) as any;
-  assert(everifyJson.success === true, 'e-Verification reports success');
-  assert(!!everifyJson.cpcVerificationRef, 'e-Verification returns CPC verification reference');
-  assert(!!everifyJson.driver, 'e-Verification identifies active driver');
+  assert(everifyJson.success === false && everifyJson.errorCode === 'EVERIFY_ON_PORTAL_ONLY', 'e-Verification points to the portal instead of faking success');
+  assert(everifyJson.cpcVerificationRef === undefined, 'No CPC verification reference is invented');
 
   console.log(`\n================================================================`);
   console.log(`Test Results: ${passed} Passed, ${failed} Failed`);
