@@ -187,20 +187,17 @@ portalRoutes.post('/sync', zValidator('json', PortalSyncRequestSchema), async (c
     }
   }
 
+  // Only a session that the OTP flow verified on this server counts. A token the
+  // client makes up itself proves nothing, so it can't read or write a PAN's data.
   if (!sessionVerified || !sessionToken) {
-    if (body.verificationToken && body.verificationToken.startsWith('LIVE_OFFICIAL_WEB_PORTAL_SESSION')) {
-      sessionVerified = true;
-      sessionToken = body.verificationToken;
-    } else {
-      return c.json(
-        {
-          success: false,
-          errorCode: 'UNAUTHORIZED_SESSION',
-          message: 'No verified session found for this PAN.',
-        },
-        401
-      );
-    }
+    return c.json(
+      {
+        success: false,
+        errorCode: 'UNAUTHORIZED_SESSION',
+        message: 'No verified session found for this PAN.',
+      },
+      401
+    );
   }
 
   const tokenMatches =
@@ -287,7 +284,7 @@ portalRoutes.post('/sync', zValidator('json', PortalSyncRequestSchema), async (c
     }
   }
 
-  logger.info(`[PORTAL SYNC] Successfully synced ${recordCount} live records for PAN ${pan}`);
+  logger.info(`[PORTAL SYNC] Synced ${recordCount} records for PAN ${pan.slice(0, 2)}***${pan.slice(-2)}`);
 
   return c.json({
     success: true,

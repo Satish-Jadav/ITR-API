@@ -321,6 +321,21 @@ async function runTests() {
     assert(!VaultSyncPutSchema.safeParse({ ...appShapedBody, unexpected: 'x' }).success, 'Vault sync schema still rejects unknown fields');
   }
 
+  // Test 18: a client-made "live portal session" token can't read or write a PAN's snapshot
+  {
+    const forgedRes = await app.request('/api/v1/portal/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-zerotax-timestamp': String(Math.floor(Date.now() / 1000)) },
+      body: JSON.stringify({
+        pan: 'ABCDE1234F',
+        txnId: crypto.randomUUID(),
+        verificationToken: 'LIVE_OFFICIAL_WEB_PORTAL_SESSION_' + Date.now(),
+        assessmentYear: '2026-27',
+      }),
+    });
+    assert(forgedRes.status === 401, 'POST /portal/sync rejects a client-made session token with 401');
+  }
+
   console.log(`\n================================================================`);
   console.log(`Test Results: ${passed} Passed, ${failed} Failed`);
   console.log(`================================================================`);
