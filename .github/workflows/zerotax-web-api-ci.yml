@@ -29,6 +29,9 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      - name: Run tax calculator tests
+        run: npm run test:calc
+
       - name: Build Next.js 15 Web Application & Mount API
         run: npm run build
 

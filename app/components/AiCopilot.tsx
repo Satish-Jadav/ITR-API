@@ -37,15 +37,15 @@ export default function AiCopilot({
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // System Context for Tax AI
-  const taxContext = `You are ZeroTax AI, India's premier statutory direct-to-CBDT tax advisor for AY 2026-27 (FY 2025-26).
+  const taxContext = `You are ZeroTax AI, a tax helper for Indian income tax returns for AY 2026-27 (FY 2025-26).
 Taxpayer: ${profile.name} (PAN: ${profile.pan})
 Gross Salary: ₹${income.grossSalary.toLocaleString('en-IN')}
 New Regime Net Tax: ₹${regime.newRegime.totalTaxPayable.toLocaleString('en-IN')}
 Old Regime Net Tax: ₹${regime.oldRegime.totalTaxPayable.toLocaleString('en-IN')}
 Recommended Regime: ${regime.recommended} Regime (Saves ₹${regime.savingsAmount.toLocaleString('en-IN')})
 Standard Deduction: ₹75,000 in New Regime, ₹50,000 in Old Regime.
-Section 87A rebate applies up to ₹7,00,000 taxable income in New Regime.
-Provide concise, accurate, statutory CBDT tax advice. Never assume mock values. Any filing transmission requires explicit user approval.`;
+New Regime slabs for AY 2026-27: nil up to ₹4 L, then 5%, 10%, 15%, 20%, 25% in ₹4 L steps, and 30% above ₹24 L. Section 87A rebate (up to ₹60,000) makes tax nil up to ₹12,00,000 taxable income in New Regime, with marginal relief just above it.
+Give concise, accurate answers. Never assume values the user has not given. ZeroTax prepares the return; the user files and e-verifies it themselves on the Income Tax e-Filing portal.`;
 
   // Detect Chrome Built-in AI (Prompt API)
   useEffect(() => {

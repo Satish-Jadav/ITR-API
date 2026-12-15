@@ -190,7 +190,20 @@ async function runTests() {
   assert(pii2.scrubbedText.includes('[AADHAAR_REDACTED]'), 'Scrubber catches hyphenated Aadhaar');
 
 
-  // Test 12: Live IFSC Bank Resolver with fallback
+  // Test 12: IFSC Bank Resolver with fallback.
+  // The test has no database or network, so the public IFSC feed is answered
+  // from a fixture here; the real fetch is restored straight after.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: any, init?: any) => {
+    const url = typeof input === 'string' ? input : input?.url ?? String(input);
+    if (url === 'https://ifsc.razorpay.com/HDFC0000001') {
+      return new Response(
+        JSON.stringify({ IFSC: 'HDFC0000001', BANK: 'HDFC Bank', BRANCH: 'TEST FIXTURE BRANCH', MICR: null, NEFT: true, RTGS: true, UPI: true }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return realFetch(input, init);
+  }) as typeof fetch;
   const ifscRes = await app.request('/api/v1/statutory/ifsc/HDFC0000001', {
     method: 'GET',
     headers: { 'x-zerotax-timestamp': String(nowSec) },
@@ -199,6 +212,7 @@ async function runTests() {
   const ifscJson = (await ifscRes.json()) as any;
   assert(ifscJson.ifscCode === 'HDFC0000001', 'IFSC code matches requested code');
   assert(typeof ifscJson.bankName === 'string', 'IFSC resolver returns bank name');
+  globalThis.fetch = realFetch;
 
   // Test 13: Live Prefill Ingestion
   const prefillRes = await app.request('/api/v1/portal/ingest-live-prefill', {
