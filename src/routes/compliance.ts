@@ -5,6 +5,7 @@ import { CaShareCreateSchema, FcmRegisterSchema, FilingSpeedTelemetrySchema } fr
 import { authGuard, getCurrentUser } from '../middleware/authGuard.js';
 import { queryDb } from '../config/supabase.js';
 import { executeLivePortalHealthProbe } from './cron.js';
+import { logger } from '../config/logger.js';
 
 export const complianceRoutes = new Hono();
 
@@ -132,28 +133,45 @@ complianceRoutes.post('/register-fcm', authGuard, zValidator('json', FcmRegister
   const body = c.req.valid('json');
 
   try {
-    await queryDb(
+    // A device row only ever updates for the account that registered it. Another
+    // account gets it once the first one signs out (logout deletes its rows).
+    // Before, any signed-in user could re-point someone else's device row to
+    // their own account and push token.
+    const rows = await queryDb(
       `INSERT INTO fcm_device_registrations (
          device_id, user_id, fcm_token_encrypted, preferred_locale, advance_tax_alerts_enabled, updated_at
        ) VALUES ($1, $2, $3, $4, $5, NOW())
        ON CONFLICT (device_id) DO UPDATE SET
-         user_id = EXCLUDED.user_id,
          fcm_token_encrypted = EXCLUDED.fcm_token_encrypted,
          preferred_locale = EXCLUDED.preferred_locale,
          advance_tax_alerts_enabled = EXCLUDED.advance_tax_alerts_enabled,
-         updated_at = NOW()`,
+         updated_at = NOW()
+       WHERE fcm_device_registrations.user_id = EXCLUDED.user_id
+       RETURNING device_id`,
       [
         body.deviceId,
         user.userId,
         Buffer.from(body.fcmToken, 'utf8'),
         body.preferredLocale,
         body.advanceTaxAlertsEnabled,
-      ]
+      ],
+      user.userId
     );
+
+    if (rows.length === 0) {
+      return c.json(
+        {
+          errorCode: 'DEVICE_REGISTERED_TO_ANOTHER_ACCOUNT',
+          message: 'This device is registered to another account. Sign out of that account first.',
+        },
+        409
+      );
+    }
 
     return c.json({ status: 'FCM_REGISTERED_SUCCESSFULLY', deviceId: body.deviceId });
   } catch (err: any) {
-    return c.json({ success: false, error: err.message }, 500);
+    logger.warn('[FCM] Device registration failed', { reason: err?.message });
+    return c.json({ success: false, errorCode: 'FCM_REGISTRATION_FAILED' }, 500);
   }
 });
 

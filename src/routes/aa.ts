@@ -184,14 +184,21 @@ aaRoutes.post('/fi/request', zValidator('json', AaFiRequestSchema), async (c) =>
   const user = getCurrentUser(c);
   const body = c.req.valid('json');
 
-  const sessionId = crypto.randomUUID();
-  await queryDb(
+  // The session id handed back is the caller's own consent session, so the fetch
+  // below can check who owns it. Before, a random id was returned and never stored.
+  const rows = await queryDb(
     `UPDATE aa_fiu_consent_sessions 
      SET consent_status = 'FI_READY' 
-     WHERE user_id = $1::uuid AND (consent_id = $2::uuid OR consent_handle = $2::uuid)`,
+     WHERE user_id = $1::uuid AND (consent_id = $2::uuid OR consent_handle = $2::uuid)
+       AND consent_status NOT IN ('REVOKED', 'EXPIRED') AND expires_at > NOW()
+     RETURNING aa_session_id`,
     [user.userId, body.consentId],
     user.userId
   );
+  if (rows.length === 0) {
+    return c.json({ errorCode: 'CONSENT_SESSION_NOT_FOUND' }, 404);
+  }
+  const sessionId = rows[0].aa_session_id;
 
   return c.json({
     sessionId,
@@ -210,6 +217,21 @@ aaRoutes.get('/fi/fetch/:sessionId', async (c) => {
   // Only a UUID may go into the gateway URL path (no "../" or extra segments).
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) {
     return c.json({ errorCode: 'INVALID_SESSION_ID' }, 400);
+  }
+
+  // Only the user who owns the consent session may fetch its data. Someone else's
+  // session id gets the same 404 as one that doesn't exist.
+  const owned = await queryDb(
+    `SELECT consent_status FROM aa_fiu_consent_sessions
+     WHERE aa_session_id = $1::uuid AND user_id = $2::uuid`,
+    [sessionId, user.userId],
+    user.userId
+  );
+  if (owned.length === 0) {
+    return c.json({ errorCode: 'AA_SESSION_NOT_FOUND' }, 404);
+  }
+  if (!['FI_READY', 'DELIVERED_TO_APK'].includes(owned[0].consent_status)) {
+    return c.json({ errorCode: 'AA_SESSION_NOT_READY', status: owned[0].consent_status }, 409);
   }
 
   if (env.AA_FIU_BASE_URL) {

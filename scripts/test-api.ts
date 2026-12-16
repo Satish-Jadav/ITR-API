@@ -8,6 +8,7 @@ import { signDpopBoundAccessToken } from '../src/security/dpopVerifier.js';
 import { checkIntegrityPayload } from '../src/security/playIntegrity.js';
 import { isLocalhostOrigin } from '../src/middleware/edgeFirewall.js';
 import { env } from '../src/config/env.js';
+import { queryDb } from '../src/config/supabase.js';
 import { Hono } from 'hono';
 import { rateLimit, MemoryRateLimitStore } from '../src/middleware/rateLimit.js';
 
@@ -518,6 +519,80 @@ async function runTests() {
     assert(refused, 'Production refuses to sign access tokens without the configured Ed25519 key pair');
     const { accessToken } = await signDpopBoundAccessToken('00000000-0000-4000-8000-000000000000', 'test-jkt');
     assert(accessToken.split('.').length === 3, 'Outside production a local key still signs tokens for tests');
+  }
+
+  // Tests 27-28 need Postgres with the migrations applied; they are skipped without it.
+  const dbReady = await queryDb('SELECT 1 FROM fcm_device_registrations LIMIT 1').then(() => true).catch(() => false);
+  if (!dbReady) {
+    console.log('  ⏭️  SKIP: device and AA ownership tests (no database)');
+  } else {
+    // Two fake test users.
+    const makeUser = async () => {
+      const rows = await queryDb(
+        `INSERT INTO users (email_hmac_sha256, email_encrypted_bytea) VALUES ($1, $2) RETURNING user_id`,
+        [crypto.randomBytes(32).toString('hex'), Buffer.from('test-fixture')]
+      );
+      return rows[0].user_id as string;
+    };
+    const userA = await makeUser();
+    const userB = await makeUser();
+    const deviceA = await makeTestDevice(userA);
+    const deviceB = await makeTestDevice(userB);
+    const call = async (dev: typeof deviceA, method: string, path: string, body?: unknown) =>
+      app.request(path, {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          'x-zerotax-timestamp': String(Math.floor(Date.now() / 1000)),
+          'x-zerotax-request-id': crypto.randomUUID(),
+          ...(await dev(method, path)),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+
+    // Test 27: one account can't take over another account's push registration
+    const phoneId = crypto.randomUUID();
+    const reg = (token: string) => ({ deviceId: phoneId, fcmToken: token, preferredLocale: 'en-IN', advanceTaxAlertsEnabled: true });
+    const firstReg = await call(deviceA, 'POST', '/api/v1/compliance/register-fcm', reg('token-of-user-a-0000000000'));
+    assert(firstReg.status === 200, 'FCM: first registration of a device succeeds');
+    const again = await call(deviceA, 'POST', '/api/v1/compliance/register-fcm', reg('token-of-user-a-1111111111'));
+    assert(again.status === 200, 'FCM: the same account can refresh its own device token');
+    const takeover = await call(deviceB, 'POST', '/api/v1/compliance/register-fcm', reg('token-of-user-b-2222222222'));
+    assert(takeover.status === 409, 'FCM: another account registering the same device id gets 409');
+    const rowAfter = await queryDb(
+      `SELECT user_id, convert_from(fcm_token_encrypted, 'UTF8') AS token FROM fcm_device_registrations WHERE device_id = $1`,
+      [phoneId]
+    );
+    assert(rowAfter[0]?.user_id === userA && rowAfter[0]?.token === 'token-of-user-a-1111111111', 'FCM: the device row still belongs to the first account with its token');
+    const logoutA = await call(deviceA, 'POST', '/api/v1/auth/logout');
+    assert(logoutA.status === 200, 'Logout succeeds');
+    const freed = await call(deviceB, 'POST', '/api/v1/compliance/register-fcm', reg('token-of-user-b-3333333333'));
+    assert(freed.status === 200, 'FCM: after the first account logs out, the next account can register that phone');
+
+    // Test 28: AA data fetch only for the caller's own consent session
+    const consentHandle = crypto.randomUUID();
+    const consentRows = await queryDb(
+      `INSERT INTO aa_fiu_consent_sessions (user_id, consent_handle, aa_provider_id, apk_ephemeral_x25519_pub_key_base64, apk_fiu_nonce_base64, expires_at)
+       VALUES ($1, $2, 'test-aa', 'dGVzdC1maXh0dXJlLWtleS0wMDAwMDAwMA==', 'dGVzdC1ub25jZS0wMDAw', NOW() + INTERVAL '1 hour')
+       RETURNING aa_session_id`,
+      [userA, consentHandle]
+    );
+    const sessionOfA = consentRows[0].aa_session_id as string;
+    const fiBody = { consentId: consentHandle, apkEphemeralX25519PublicKeyBase64: 'dGVzdC1maXh0dXJlLWtleS0wMDAwMDAwMA==', apkFiuNonceBase64: 'dGVzdC1ub25jZS0wMDAw' };
+    const notReady = await call(deviceA, 'GET', `/api/v1/aa/fi/fetch/${sessionOfA}`);
+    assert(notReady.status === 409, 'AA: fetch before the data request is refused as not ready');
+    const bRequest = await call(deviceB, 'POST', '/api/v1/aa/fi/request', fiBody);
+    assert(bRequest.status === 404, "AA: another account can't start a data request on someone else's consent");
+    const aRequest = await call(deviceA, 'POST', '/api/v1/aa/fi/request', fiBody);
+    const aRequestJson = (await aRequest.json()) as any;
+    assert(aRequest.status === 200 && aRequestJson.sessionId === sessionOfA, "AA: the owner's data request returns their own session id");
+    const aFetch = await call(deviceA, 'GET', `/api/v1/aa/fi/fetch/${sessionOfA}`);
+    assert(aFetch.status === 200, 'AA: the owner can fetch their session');
+    const bFetch = await call(deviceB, 'GET', `/api/v1/aa/fi/fetch/${sessionOfA}`);
+    const unknownFetch = await call(deviceB, 'GET', `/api/v1/aa/fi/fetch/${crypto.randomUUID()}`);
+    assert(bFetch.status === 404 && unknownFetch.status === 404, "AA: someone else's session id gets the same 404 as an unknown one");
+
+    await queryDb('DELETE FROM users WHERE user_id = ANY($1::uuid[])', [[userA, userB]]);
   }
 
   console.log(`\n================================================================`);

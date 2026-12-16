@@ -498,5 +498,12 @@ authRoutes.post('/logout', authGuard, async (c) => {
     `UPDATE auth_refresh_sessions SET is_revoked = TRUE WHERE user_id = $1::uuid`,
     [user.userId]
   );
+  // Logout ends every session, so stop push alerts too and free the device rows
+  // for whoever signs in on those phones next.
+  await queryDb(
+    `DELETE FROM fcm_device_registrations WHERE user_id = $1::uuid`,
+    [user.userId],
+    user.userId
+  );
   return c.json({ status: 'LOGGED_OUT_SUCCESSFULLY' });
 });
