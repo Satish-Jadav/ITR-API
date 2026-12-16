@@ -2,10 +2,51 @@ import { IncomeDetails, DeductionsDetails, RegimeComparison, AssessmentYear, Fil
 
 /**
  * CBDT Tax Calculator supporting:
- * - AY 2026-27 (FY 2025-26): Current Year (₹75,000 New Regime Std Deduction, 3-7-10-12-15 Slabs)
- * - AY 2025-26 (FY 2024-25): Previous Year (₹75,000 New Regime Std Deduction, Belated/Revised/ITR-U)
+ * - AY 2026-27 (FY 2025-26): Current Year (₹75,000 New Regime Std Deduction, 4-8-12-16-20-24 Slabs, 87A up to ₹12 L)
+ * - AY 2025-26 (FY 2024-25): Previous Year (₹75,000 New Regime Std Deduction, 3-7-10-12-15 Slabs, Belated/Revised/ITR-U)
  * - AY 2024-25 (FY 2023-24): Previous Year (₹50,000 New Regime Std Deduction, 3-6-9-12-15 Slabs, ITR-U u/s 139(8A))
  */
+type Slab = { upTo: number; rate: number };
+
+const NEW_REGIME_RULES: Record<string, { slabs: Slab[]; rebateLimit: number; maxRebate: number }> = {
+  '2024-25': {
+    slabs: [
+      { upTo: 300000, rate: 0 }, { upTo: 600000, rate: 0.05 }, { upTo: 900000, rate: 0.10 },
+      { upTo: 1200000, rate: 0.15 }, { upTo: 1500000, rate: 0.20 }, { upTo: Infinity, rate: 0.30 },
+    ],
+    rebateLimit: 700000,
+    maxRebate: 25000,
+  },
+  '2025-26': {
+    slabs: [
+      { upTo: 300000, rate: 0 }, { upTo: 700000, rate: 0.05 }, { upTo: 1000000, rate: 0.10 },
+      { upTo: 1200000, rate: 0.15 }, { upTo: 1500000, rate: 0.20 }, { upTo: Infinity, rate: 0.30 },
+    ],
+    rebateLimit: 700000,
+    maxRebate: 25000,
+  },
+  '2026-27': {
+    slabs: [
+      { upTo: 400000, rate: 0 }, { upTo: 800000, rate: 0.05 }, { upTo: 1200000, rate: 0.10 },
+      { upTo: 1600000, rate: 0.15 }, { upTo: 2000000, rate: 0.20 }, { upTo: 2400000, rate: 0.25 },
+      { upTo: Infinity, rate: 0.30 },
+    ],
+    rebateLimit: 1200000,
+    maxRebate: 60000,
+  },
+};
+
+export function taxOnSlabs(income: number, slabs: Slab[]): number {
+  let tax = 0;
+  let lower = 0;
+  for (const { upTo, rate } of slabs) {
+    if (income <= lower) break;
+    tax += (Math.min(income, upTo) - lower) * rate;
+    lower = upTo;
+  }
+  return tax;
+}
+
 export function calculateTaxes(
   income: IncomeDetails,
   deductions: DeductionsDetails,
@@ -30,77 +71,21 @@ export function calculateTaxes(
   const totalDeductionsNew = deductions.sec80CCD_2; // Only employer NPS allowed in New Regime
   const taxableIncomeNew = Math.max(0, grossTotalIncomeNew - totalDeductionsNew);
 
-  let basicTaxNew = 0;
+  // New regime slabs and Section 87A rebate by assessment year:
+  // - AY 2024-25 (Finance Act 2023): 3-6-9-12-15 L; rebate up to ₹25,000 when income ≤ ₹7 L
+  // - AY 2025-26 (Finance (No. 2) Act 2024): 3-7-10-12-15 L; rebate up to ₹25,000 when income ≤ ₹7 L
+  // - AY 2026-27 (Finance Act 2025): 4-8-12-16-20-24 L; rebate up to ₹60,000 when income ≤ ₹12 L
+  // Marginal relief above the rebate limit: tax cannot exceed the income above that limit.
+  const newRegimeRules = NEW_REGIME_RULES[assessmentYear] ?? NEW_REGIME_RULES['2026-27'];
+  const basicTaxNew = taxOnSlabs(taxableIncomeNew, newRegimeRules.slabs);
 
-  if (isAY2024) {
-    // AY 2024-25 Slabs:
-    // 0 to 3,00,000: Nil
-    // 3,00,001 to 6,00,000: 5%
-    // 6,00,001 to 9,00,000: 10%
-    // 9,00,001 to 12,00,000: 15%
-    // 12,00,001 to 15,00,000: 20%
-    // Above 15,00,000: 30%
-    if (taxableIncomeNew > 1500000) {
-      basicTaxNew += (taxableIncomeNew - 1500000) * 0.30;
-      basicTaxNew += 300000 * 0.20; // 12L to 15L
-      basicTaxNew += 300000 * 0.15; // 9L to 12L
-      basicTaxNew += 300000 * 0.10; // 6L to 9L
-      basicTaxNew += 300000 * 0.05; // 3L to 6L
-    } else if (taxableIncomeNew > 1200000) {
-      basicTaxNew += (taxableIncomeNew - 1200000) * 0.20;
-      basicTaxNew += 300000 * 0.15;
-      basicTaxNew += 300000 * 0.10;
-      basicTaxNew += 300000 * 0.05;
-    } else if (taxableIncomeNew > 900000) {
-      basicTaxNew += (taxableIncomeNew - 900000) * 0.15;
-      basicTaxNew += 300000 * 0.10;
-      basicTaxNew += 300000 * 0.05;
-    } else if (taxableIncomeNew > 600000) {
-      basicTaxNew += (taxableIncomeNew - 600000) * 0.10;
-      basicTaxNew += 300000 * 0.05;
-    } else if (taxableIncomeNew > 300000) {
-      basicTaxNew += (taxableIncomeNew - 300000) * 0.05;
-    }
-  } else {
-    // AY 2025-26 & AY 2026-27 Slabs (Budget 2024+):
-    // 0 to 3,00,000: Nil
-    // 3,00,001 to 7,00,000: 5%
-    // 7,00,001 to 10,00,000: 10%
-    // 10,00,001 to 12,00,000: 15%
-    // 12,00,001 to 15,00,000: 20%
-    // Above 15,00,000: 30%
-    if (taxableIncomeNew > 1500000) {
-      basicTaxNew += (taxableIncomeNew - 1500000) * 0.30;
-      basicTaxNew += 300000 * 0.20; // 12L to 15L
-      basicTaxNew += 200000 * 0.15; // 10L to 12L
-      basicTaxNew += 300000 * 0.10; // 7L to 10L
-      basicTaxNew += 400000 * 0.05; // 3L to 7L
-    } else if (taxableIncomeNew > 1200000) {
-      basicTaxNew += (taxableIncomeNew - 1200000) * 0.20;
-      basicTaxNew += 200000 * 0.15;
-      basicTaxNew += 300000 * 0.10;
-      basicTaxNew += 400000 * 0.05;
-    } else if (taxableIncomeNew > 1000000) {
-      basicTaxNew += (taxableIncomeNew - 1000000) * 0.15;
-      basicTaxNew += 300000 * 0.10;
-      basicTaxNew += 400000 * 0.05;
-    } else if (taxableIncomeNew > 700000) {
-      basicTaxNew += (taxableIncomeNew - 700000) * 0.10;
-      basicTaxNew += 400000 * 0.05;
-    } else if (taxableIncomeNew > 300000) {
-      basicTaxNew += (taxableIncomeNew - 300000) * 0.05;
-    }
-  }
-
-  // Section 87A Full Rebate in New Regime up to ₹7,00,000 taxable income (max ₹25,000)
   let rebate87ANew = 0;
-  if (taxableIncomeNew <= 700000) {
-    rebate87ANew = basicTaxNew;
+  if (taxableIncomeNew <= newRegimeRules.rebateLimit) {
+    rebate87ANew = Math.min(basicTaxNew, newRegimeRules.maxRebate);
   } else {
-    // Marginal relief: Tax payable cannot exceed (Taxable Income - 7,00,000)
-    const excessOver7L = taxableIncomeNew - 700000;
-    if (basicTaxNew > excessOver7L) {
-      rebate87ANew = basicTaxNew - excessOver7L;
+    const excessOverLimit = taxableIncomeNew - newRegimeRules.rebateLimit;
+    if (basicTaxNew > excessOverLimit) {
+      rebate87ANew = basicTaxNew - excessOverLimit; // marginal relief
     }
   }
 

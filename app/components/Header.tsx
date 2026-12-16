@@ -107,7 +107,7 @@ export default function Header({ profile, activeStep, onOpenAi, onResetData, onY
             </div>
             <div className="flex items-center space-x-1.5 text-[10px] text-slate-400">
               <Lock className="w-2.5 h-2.5 text-emerald-400" />
-              <span>Direct CBDT e-Filing Gateway</span>
+              <span>Prepare &amp; file on the ITD portal</span>
               <span className="text-slate-600">•</span>
               <span className="text-emerald-400 font-medium hidden sm:inline">DPDP Act Compliant</span>
             </div>

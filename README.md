@@ -9,48 +9,35 @@ Zero-Knowledge, CERT-In / RBI / DPDP Act 2023 hardened backend API for the **Zer
 - **Zero-Knowledge Architecture:** Zero plaintext PAN, Aadhaar, salary, or bank details are stored or logged.
 - **Stateless RBI Account Aggregator Relay:** FIU JWS signing and routing where financial data remains encrypted with the Android phone's RAM-only ephemeral X25519 key.
 - **Ed25519 Statutory OTA Updates:** AY 2026-27 rules (CII 376, Section 87A rebate, standard deduction ₹75,000), SBI TTBR rates (Rule 115), and grandfathered Jan 31 2018 FMVs.
-- **Live ITD Portal & Quicko ERI Drivers:** Unified backend bridging official CBDT IEC 2.0 direct gateway and sandbox ERI drivers for live Aadhaar OTP authentication, pre-fill JSON extraction, 26AS/AIS hydration, and ITR submission.
+- **Return preparation, not e-filing:** The API ingests pre-fill and 26AS/AIS data the user brings from the ITD portal, checks the ITR JSON, and returns it as a package for the user to upload on eportal.incometax.gov.in. No ERI gateway is connected, so nothing is filed or e-verified by this service.
 - **VAPT Hardened:** OWASP API Top 10 + CERT-In compliance with strict Zod validation, parameterization, and anti-replay timestamp skew windows.
 
 ## Project Structure
 
+One Next.js 15 app serves both the web UI and the Hono API.
+
 ```
 .
-├── api/
-│   └── index.ts                 # Vercel Serverless Function entrypoint
+├── app/
+│   ├── api/[[...route]]/route.ts  # Mounts the Hono API at /api/* (Vercel function)
+│   ├── health/                    # /health route
+│   ├── page.tsx, components/      # Web tax calculator and return preparation UI
+│   └── utils/taxCalculator.ts     # New vs old regime calculator (AY 2024-25 to 2026-27)
 ├── src/
-│   ├── app.ts                   # Hono app with global routes & error handler
-│   ├── config/
-│   │   ├── env.ts               # Zod-validated environment config
-│   │   └── supabase.ts          # Supabase client (PostgreSQL & Storage)
-│   ├── security/
-│   │   ├── vaptGuards.ts        # Zod input schemas & regexes
-│   │   ├── dpopVerifier.ts      # RFC 9449 DPoP & Ed25519 Access JWT
-│   │   ├── playIntegrity.ts     # Google Play Integrity API verifier
-│   │   └── verhoeffScrubber.ts  # Verhoeff Aadhaar & PAN scrubber
-│   ├── middleware/
-│   │   ├── edgeFirewall.ts      # Anti-replay, payload limits & CORS block
-│   │   └── authGuard.ts         # DPoP + JWT authentication
-│   ├── routes/
-│   │   ├── auth.ts              # /api/v1/auth/*
-│   │   ├── statutory.ts         # /api/v1/statutory/*
-│   │   ├── vault.ts             # /api/v1/vault/* (with Supabase Storage)
-│   │   ├── aa.ts                # /api/v1/aa/*
-│   │   ├── ai.ts                # /api/v1/ai/*
-│   │   ├── portal.ts            # /api/v1/portal/* (Live ITD & ERI Bridge)
-│   │   └── compliance.ts        # /api/v1/compliance/*
-│   └── services/
-│       ├── portalDriverService.ts # CBDT IEC 2.0 & Quicko ERI integration
-│       ├── vaultService.ts      # Supabase Storage & DB operations for .ztvault
-│       ├── statutoryService.ts  # TTBR, FMV, IFSC, and OTA bundles
-│       └── auditService.ts      # CERT-In VAPT audit logger
+│   ├── app.ts                     # Hono app with global routes & error handler
+│   ├── config/                    # env.ts (Zod env), supabase.ts (Postgres), logger.ts
+│   ├── security/                  # vaptGuards, dpopVerifier, playIntegrity, verhoeffScrubber
+│   ├── middleware/                # edgeFirewall (anti-replay, CORS), authGuard (DPoP + JWT)
+│   ├── routes/                    # auth, statutory, vault, aa, ai, chat, compliance, portal, cron
+│   └── services/                  # portalDriverService (return package), vault, statutory, audit
 ├── scripts/
-│   ├── db-push.js               # Resilient Drizzle schema provisioner
-│   └── generate-keys.js         # Ed25519 cryptographic key generator
-├── supabase/
-│   ├── migrations/              # Supabase PostgreSQL DDL & Storage policies
-│   └── seed/                    # AY 2026-27 statutory seed data
-└── DEPLOYMENT.md                # Step-by-step production deployment guide
+│   ├── test-api.ts                # API route tests (run without a database)
+│   ├── test-tax-calculator.ts     # Calculator checks against hand-worked figures
+│   ├── check-hidden-code.py       # CI guard against hidden build hooks and obfuscated code
+│   ├── db-push.js                 # Drizzle schema provisioner
+│   └── generate-keys.js           # Ed25519 key and pepper generator
+├── supabase/                      # migrations/ and seed/ (AY 2026-27 statutory data)
+└── DEPLOYMENT.md                  # Production deployment guide
 ```
 
 ## Quick Start (Development & Verification)
@@ -62,40 +49,40 @@ Zero-Knowledge, CERT-In / RBI / DPDP Act 2023 hardened backend API for the **Zer
 ### Setup Commands
 ```bash
 # 1. Install dependencies
-npm install
+npm ci
 
-# 2. Generate Ed25519 signing keys
+# 2. Generate Ed25519 signing keys and the blind-index pepper (prints env lines)
 npm run generate-keys
 
-# 3. Run comprehensive test suite (48/48 tests passing)
-npm test
+# 3. Run the tests (no database or network needed)
+npm test            # API routes and security checks
+npm run test:calc   # tax calculator figures
 
-# 4. Verify TypeScript compilation and linting
-npm run build
+# 4. Type-check, scan for hidden code, and build
 npm run lint
+npm run check:hidden-code
+npm run build
 
-# 5. Launch local development server
+# 5. Launch local development server (web UI and API on http://localhost:3000)
 npm run dev
 ```
 
-### Production Build Verification
-The API build pipeline is strictly verified for zero compilation warnings and zero runtime blockers:
-- **`npm run build`**: Executes `tsc -p tsconfig.json` and resiliently executes schema synchronization.
-- **`npm run vercel-build`**: Optimized for Vercel Serverless deployments. Safely skips DB push when remote database secrets are pending provisioning during preview builds.
-- **Node.js 22 Resilience**: `scripts/db-push.js` automatically unwraps Node 22 `AggregateError [ECONNREFUSED]` when testing offline.
+CI (`.github/workflows/zerotax-web-api-ci.yml`) runs the hidden-code check, the calculator tests and `next build` on every push.
 
 ## Core API Endpoints
 
 | Head | Endpoint | Method | Description |
 |---|---|---|---|
-| **Portal** | `/api/v1/portal/otp/request` | `POST` | Dispatches Aadhaar/ITD portal login OTP |
-| **Portal** | `/api/v1/portal/otp/verify` | `POST` | Validates 6-digit OTP & returns verified session token |
+| **Portal** | `/api/v1/portal/driver-status` | `GET` | What the service can do (prepares returns; does not file) |
+| **Portal** | `/api/v1/portal/ingest-live-prefill` | `POST` | Stores pre-fill/AIS records the user captured from the ITD portal |
 | **Portal** | `/api/v1/portal/sync` | `POST` | Concurrent pre-fill, 26AS TDS & AIS hydration |
-| **Portal** | `/api/v1/portal/submit` | `POST` | Transmits signed CBDT JSON & executes e-verification |
+| **Portal** | `/api/v1/portal/submit` | `POST` | Checks the ITR JSON and returns it for upload (`READY_FOR_UPLOAD`, not filed) |
+| **Portal** | `/api/v1/portal/everify` | `POST` | Answers `409 EVERIFY_ON_PORTAL_ONLY`: e-verify on the ITD portal |
 | **Auth** | `/api/v1/auth/exchange` | `POST` | Hardware-bound DPoP & Play Integrity token exchange |
 | **Statutory**| `/api/v1/statutory/manifest` | `GET` | AY 2026-27 rules (CII 376, Section 87A, 80C..80U) |
 | **Statutory**| `/api/v1/statutory/timeline` | `GET` | Live statutory deadlines & advance tax milestones |
-| **Vault** | `/api/v1/vault/backup-sync` | `POST` | Zero-knowledge encrypted `.ztvault` state storage |
-| **AI** | `/api/v1/ai/copilot` | `POST` | On-device fallback Gemini AI tax guidance |
+| **Vault** | `/api/v1/vault/sync` | `PUT` / `GET` | Zero-knowledge encrypted `.ztvault` state storage |
+| **AI** | `/api/v1/ai/copilot-intent` | `POST` | Gemini AI tax guidance (sanitized input) |
+| **AI** | `/api/v1/ai/form16-extract`, `/ais-scan` | `POST` | Extract figures from Form 16 / AIS documents |
 
 For production deployment to Vercel and Supabase, see [DEPLOYMENT.md](DEPLOYMENT.md).

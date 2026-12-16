@@ -210,8 +210,9 @@ export class StatutoryService {
         const data: any = await res.json();
         const details = {
           ifscCode: cleanIfsc,
-          bankName: data.BANK || 'SCHEDULED BANK',
-          branchName: data.BRANCH || 'MAIN BRANCH',
+          // Pass on only what the feed returned; never fill in a made-up bank or branch.
+          bankName: data.BANK || null,
+          branchName: data.BRANCH || null,
           micrCode: data.MICR || null,
           supportsCbdtEvc: Boolean(data.NEFT || data.RTGS || data.UPI),
         };

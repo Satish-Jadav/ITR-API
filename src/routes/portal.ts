@@ -55,7 +55,7 @@ portalRoutes.get('/pan/:pan/verify', async (c) => {
 /**
  * 1. POST /api/v1/portal/otp/request
  * Dispatches a cryptographically secure 6-digit Aadhaar / ITD OTP.
- * Prioritizes Quicko B2B ERI -> CBDT Direct IEC 2.0 -> Zero-Cost In-App Live Driver fallback.
+ * No ERI gateway is configured: the user signs in on the ITD portal themselves.
  * Enforces a strict 60-second rate-limiting cooldown per PAN.
  */
 portalRoutes.post('/otp/request', zValidator('json', PortalOtpRequestSchema), async (c) => {
@@ -122,7 +122,7 @@ portalRoutes.post('/otp/request', zValidator('json', PortalOtpRequestSchema), as
 /**
  * 2. POST /api/v1/portal/otp/verify
  * Validates the 6-digit OTP entered by the user.
- * Prioritizes Quicko B2B ERI -> CBDT Direct IEC 2.0 -> Zero-Cost In-App Live Driver fallback.
+ * No ERI gateway is configured: the user signs in on the ITD portal themselves.
  */
 portalRoutes.post('/otp/verify', zValidator('json', PortalOtpVerifySchema), async (c) => {
   const body = c.req.valid('json');
@@ -187,20 +187,17 @@ portalRoutes.post('/sync', zValidator('json', PortalSyncRequestSchema), async (c
     }
   }
 
+  // Only a session that the OTP flow verified on this server counts. A token the
+  // client makes up itself proves nothing, so it can't read or write a PAN's data.
   if (!sessionVerified || !sessionToken) {
-    if (body.verificationToken && body.verificationToken.startsWith('LIVE_OFFICIAL_WEB_PORTAL_SESSION')) {
-      sessionVerified = true;
-      sessionToken = body.verificationToken;
-    } else {
-      return c.json(
-        {
-          success: false,
-          errorCode: 'UNAUTHORIZED_SESSION',
-          message: 'No verified session found for this PAN.',
-        },
-        401
-      );
-    }
+    return c.json(
+      {
+        success: false,
+        errorCode: 'UNAUTHORIZED_SESSION',
+        message: 'No verified session found for this PAN.',
+      },
+      401
+    );
   }
 
   const tokenMatches =
@@ -287,7 +284,7 @@ portalRoutes.post('/sync', zValidator('json', PortalSyncRequestSchema), async (c
     }
   }
 
-  logger.info(`[PORTAL SYNC] Successfully synced ${recordCount} live records for PAN ${pan}`);
+  logger.info(`[PORTAL SYNC] Synced ${recordCount} records for PAN ${pan.slice(0, 2)}***${pan.slice(-2)}`);
 
   return c.json({
     success: true,
@@ -379,8 +376,9 @@ portalRoutes.post('/ingest-live-prefill', async (c) => {
 
 /**
  * 5. POST /api/v1/portal/submit
- * Direct ITR Submission Router. Prioritizes:
- * 1) Quicko B2B ERI Gateway -> 2) Official CBDT IEC 2.0 Gateway -> 3) Zero-Cost In-App Live Driver.
+ * Prepares the ITR JSON package for the user to upload on the ITD e-Filing portal.
+ * Nothing is transmitted to the ITD, and no acknowledgement number is returned:
+ * the ITD issues that only after the user submits the return on the portal.
  */
 portalRoutes.post('/submit', async (c) => {
   let body: any;
@@ -430,8 +428,8 @@ portalRoutes.post('/submit', async (c) => {
 
 /**
  * 6. POST /api/v1/portal/everify
- * Direct ITR e-Verification Router.
- * Handles Aadhaar OTP / EVC verification across Quicko, CBDT Direct, and In-App driver.
+ * e-Verification happens on the ITD portal after the user submits there.
+ * This route answers 409 EVERIFY_ON_PORTAL_ONLY with the portal steps.
  */
 portalRoutes.post(
   '/everify',

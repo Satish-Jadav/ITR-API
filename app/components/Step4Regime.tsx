@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Award, CheckCircle2, ShieldCheck, Zap, ArrowLeft, ArrowRight, AlertTriangle, FileCheck2, Sparkles, Building, Landmark, History } from 'lucide-react';
+import { Award, CheckCircle2, ShieldCheck, Zap, ArrowLeft, ArrowRight, AlertTriangle, FileCheck2, Sparkles, Building, Landmark, History, AlertCircle } from 'lucide-react';
 import { RegimeComparison, TaxPayerProfile, IncomeDetails, DeductionsDetails } from '../types';
 
 interface Step4Props {
@@ -224,16 +224,23 @@ export default function Step4Regime({
             <span className="text-slate-300">Filing Section Provision: <strong className="text-emerald-400">u/s {profile.filingSection}</strong></span>
           </div>
           <div className="flex items-center space-x-2.5 bg-slate-950/70 p-2.5 rounded-xl border border-slate-800">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-            <span className="text-slate-300">AIS &amp; Form 26AS TDS Match: <strong className="text-emerald-400">100% MATCH</strong></span>
+            <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+            <span className="text-slate-300">AIS &amp; Form 26AS: <strong className="text-amber-300">check your TDS on the portal</strong></span>
           </div>
           <div className="flex items-center space-x-2.5 bg-slate-950/70 p-2.5 rounded-xl border border-slate-800">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-            <span className="text-slate-300">Bank Pre-validation ({profile.bankName}): <strong className="text-emerald-400">REFUND READY</strong></span>
+            {profile.bankValidated
+              ? <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+              : <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0" />}
+            <span className="text-slate-300">
+              Refund account{profile.bankName ? ` (${profile.bankName})` : ''}:{' '}
+              {profile.bankValidated
+                ? <strong className="text-emerald-400">pre-validated</strong>
+                : <strong className="text-amber-300">not pre-validated yet</strong>}
+            </span>
           </div>
           <div className="flex items-center space-x-2.5 bg-slate-950/70 p-2.5 rounded-xl border border-slate-800">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-            <span className="text-slate-300">JSON Schema {profile.assessmentYear} Integrity: <strong className="text-emerald-400">VALIDATED</strong></span>
+            <AlertCircle className="w-4 h-4 text-slate-400 flex-shrink-0" />
+            <span className="text-slate-300">Return file: <strong className="text-slate-200">prepared on the e-Filing portal from these figures</strong></span>
           </div>
         </div>
       </div>

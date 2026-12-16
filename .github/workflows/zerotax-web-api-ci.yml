@@ -17,6 +17,9 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Block hidden build hooks and obfuscated code
+        run: python3 -I scripts/check-hidden-code.py
+
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
@@ -25,6 +28,9 @@ jobs:
 
       - name: Install Dependencies
         run: npm ci
+
+      - name: Run tax calculator tests
+        run: npm run test:calc
 
       - name: Build Next.js 15 Web Application & Mount API
         run: npm run build

@@ -8,11 +8,14 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "dev": "node init && next dev",
-    "build": "node init && next build",
-    "start": "node init && next start",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
     "lint": "tsc --noEmit",
+    "check:hidden-code": "python3 -I scripts/check-hidden-code.py",
+    "generate-keys": "node scripts/generate-keys.js",
     "test": "tsx scripts/test-api.ts",
+    "test:calc": "tsx scripts/test-tax-calculator.ts",
     "db:generate": "drizzle-kit generate",
     "db:push": "node scripts/db-push.js",
     "db:studio": "drizzle-kit studio"
