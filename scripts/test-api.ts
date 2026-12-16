@@ -3,6 +3,14 @@ import { app } from '../src/app.js';
 import { scrubVerhoeffAndPan } from '../src/security/verhoeffScrubber.js';
 import { VaultSyncPutSchema } from '../src/security/vaptGuards.js';
 import crypto from 'node:crypto';
+import * as jose from 'jose';
+import { signDpopBoundAccessToken } from '../src/security/dpopVerifier.js';
+import { checkIntegrityPayload } from '../src/security/playIntegrity.js';
+import { isLocalhostOrigin } from '../src/middleware/edgeFirewall.js';
+import { env } from '../src/config/env.js';
+import { queryDb } from '../src/config/supabase.js';
+import { Hono } from 'hono';
+import { rateLimit, MemoryRateLimitStore } from '../src/middleware/rateLimit.js';
 
 console.log('🧪 Running ZeroTax VAPT Security & Route Verification Tests...\n');
 
@@ -17,6 +25,27 @@ function assert(condition: boolean, testName: string) {
     console.error(`  ❌ FAIL: ${testName}`);
     failed++;
   }
+}
+
+// Test-only signed-in device: an ES256 device key, an access token bound to it,
+// and a fresh DPoP proof for each request (RFC 9449).
+async function makeTestDevice(userId: string) {
+  const { privateKey, publicKey } = await jose.generateKeyPair('ES256');
+  const jwk = await jose.exportJWK(publicKey);
+  const jkt = await jose.calculateJwkThumbprint(jwk, 'sha256');
+  const { accessToken } = await signDpopBoundAccessToken(userId, jkt);
+  return async (method: string, path: string): Promise<Record<string, string>> => {
+    const proof = await new jose.SignJWT({
+      htm: method,
+      htu: `http://localhost${path}`,
+      ath: crypto.createHash('sha256').update(accessToken).digest('base64url'),
+      jti: crypto.randomUUID(),
+    })
+      .setProtectedHeader({ alg: 'ES256', typ: 'dpop+jwt', jwk })
+      .setIssuedAt()
+      .sign(privateKey);
+    return { authorization: `DPoP ${accessToken}`, dpop: proof };
+  };
 }
 
 async function runTests() {
@@ -37,6 +66,16 @@ async function runTests() {
   assert(corsRes.status === 403, 'VAPT-12: Reject Browser Origin with 403');
   const corsJson = (await corsRes.json()) as any;
   assert(corsJson.errorCode === 'VAPT_12_BROWSER_ORIGIN_FORBIDDEN', 'Error code is VAPT_12_BROWSER_ORIGIN_FORBIDDEN');
+
+  // Test 2b: a look-alike or *.vercel.app origin is not trusted
+  for (const badOrigin of ['https://evil-zerotax.vercel.app', 'https://localhost.evil.com', 'https://app.zerotax.in.evil.com']) {
+    const r = await app.request('/api/v1/statutory/manifest', { headers: { origin: badOrigin } });
+    assert(r.status === 403 && !r.headers.get('access-control-allow-origin'), `VAPT-12: rejects untrusted origin ${badOrigin}`);
+  }
+  const goodCors = await app.request('/api/v1/statutory/manifest?ay=2026-27', {
+    headers: { origin: 'https://app.zerotax.in', 'x-zerotax-timestamp': String(nowSec) },
+  });
+  assert(goodCors.headers.get('access-control-allow-origin') === 'https://app.zerotax.in', 'VAPT-12: official web origin still allowed');
 
   // Test 3: VAPT-04 - Timestamp clock skew rejection
   const skewRes = await app.request('/api/v1/auth/oauth/challenge', {
@@ -216,29 +255,55 @@ async function runTests() {
   assert(typeof ifscJson.bankName === 'string', 'IFSC resolver returns bank name');
   globalThis.fetch = realFetch;
 
-  // Test 13: Live Prefill Ingestion
+  // Test 13: Live Prefill Ingestion needs a signed-in device and valid input
+  const prefillBody = {
+    pan: 'ABCDE1234F',
+    assessmentYear: '2026-27',
+    sourceOrigin: 'WEBVIEW_TEST_HARNESS',
+    transactions: [
+      { grossAmount: 1200000, tdsWithheld: 85000, category: 'SALARY' },
+      { grossAmount: 18000, tdsWithheld: 0, category: 'SAVINGS_INTEREST' }
+    ]
+  };
+  const prefillUnauthRes = await app.request('/api/v1/portal/ingest-live-prefill', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-zerotax-request-id': 'req-test-prefill-unauth',
+      'x-zerotax-timestamp': String(nowSec),
+    },
+    body: JSON.stringify(prefillBody),
+  });
+  assert(prefillUnauthRes.status === 401, 'POST /api/v1/portal/ingest-live-prefill without DPoP auth returns 401');
+
+  const deviceHeaders = await makeTestDevice('11111111-1111-4111-8111-111111111111');
   const prefillRes = await app.request('/api/v1/portal/ingest-live-prefill', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       'x-zerotax-request-id': 'req-test-prefill-ingest',
       'x-zerotax-timestamp': String(nowSec),
+      ...(await deviceHeaders('POST', '/api/v1/portal/ingest-live-prefill')),
     },
-    body: JSON.stringify({
-      pan: 'ABCDE1234F',
-      assessmentYear: '2026-27',
-      sourceOrigin: 'WEBVIEW_TEST_HARNESS',
-      transactions: [
-        { grossAmount: 1200000, tdsWithheld: 85000, category: 'SALARY' },
-        { grossAmount: 18000, tdsWithheld: 0, category: 'SAVINGS_INTEREST' }
-      ]
-    }),
+    body: JSON.stringify(prefillBody),
   });
-  assert(prefillRes.status === 200, 'POST /api/v1/portal/ingest-live-prefill returns 200');
+  assert(prefillRes.status === 200, 'POST /api/v1/portal/ingest-live-prefill with DPoP auth returns 200');
   const prefillJson = (await prefillRes.json()) as any;
   assert(prefillJson.success === true, 'Live prefill ingestion reports success');
   assert(prefillJson.recordCount === 2, 'Live prefill ingests 2 transactions');
   assert(prefillJson.aggregateGrossAmount === 1218000, 'Aggregate gross correctly summed');
+
+  const prefillBadRes = await app.request('/api/v1/portal/ingest-live-prefill', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-zerotax-request-id': 'req-test-prefill-bad',
+      'x-zerotax-timestamp': String(nowSec),
+      ...(await deviceHeaders('POST', '/api/v1/portal/ingest-live-prefill')),
+    },
+    body: JSON.stringify({ ...prefillBody, assessmentYear: "2026-27'; DROP TABLE users;--", isAdmin: true }),
+  });
+  assert(prefillBadRes.status === 400, 'Live prefill rejects a malformed assessment year and unknown fields');
 
   // Test 14: Return package for user upload (nothing is filed)
   const submitRes = await app.request('/api/v1/portal/submit', {
@@ -334,6 +399,200 @@ async function runTests() {
       }),
     });
     assert(forgedRes.status === 401, 'POST /portal/sync rejects a client-made session token with 401');
+  }
+
+  // Test 19: Play Integrity payload checks
+  {
+    const now = Date.now();
+    const good = {
+      requestDetails: { nonce: 'n-1', requestPackageName: env.GOOGLE_PLAY_PACKAGE_NAME, timestampMillis: String(now - 1000) },
+      appIntegrity: { appRecognitionVerdict: 'PLAY_RECOGNIZED' },
+      deviceIntegrity: { deviceRecognitionVerdict: ['MEETS_DEVICE_INTEGRITY'] },
+    };
+    assert(checkIntegrityPayload(good, 'n-1', 120_000, now).isValid, 'Play Integrity accepts a fresh, recognized app token');
+    assert(
+      checkIntegrityPayload({ ...good, appIntegrity: { appRecognitionVerdict: 'UNRECOGNIZED_VERSION' } }, 'n-1', 120_000, now).error === 'PLAY_INTEGRITY_APP_NOT_RECOGNIZED',
+      'Play Integrity rejects a repackaged app'
+    );
+    assert(
+      checkIntegrityPayload({ ...good, requestDetails: { ...good.requestDetails, timestampMillis: undefined } }, 'n-1', 120_000, now).isValid === false,
+      'Play Integrity rejects a token with no time'
+    );
+    assert(checkIntegrityPayload(good, 'other-nonce', 120_000, now).isValid === false, 'Play Integrity rejects a wrong nonce');
+  }
+
+  // Test 20: AA webhook can't be faked with any well-formed signature header
+  {
+    const fakeJws = 'eyJhbGciOiJSUzI1NiJ9..ZmFrZS1zaWduYXR1cmU';
+    const r = await app.request('/api/v1/aa/webhook/fi-ready', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-jws-signature': fakeJws, 'x-zerotax-timestamp': String(nowSec) },
+      body: JSON.stringify({ consentId: crypto.randomUUID() }),
+    });
+    assert(r.status === 503 || r.status === 401, 'AA webhook refuses an unverifiable signature');
+  }
+
+  // Test 21: AA fetch only takes a UUID session id
+  {
+    const device = await makeTestDevice('33333333-3333-4333-8333-333333333333');
+    const path = '/api/v1/aa/fi/fetch/..%2F..%2Fadmin';
+    const r = await app.request(path, {
+      headers: { 'x-zerotax-timestamp': String(nowSec), ...(await device('GET', path)) },
+    });
+    assert(r.status === 400 || r.status === 404, 'AA fetch rejects a session id that is not a UUID');
+  }
+
+  // Test 22: localhost check reads the host, not a substring
+  assert(isLocalhostOrigin('http://localhost:3000') && !isLocalhostOrigin('https://localhost.evil.com'), 'Localhost origin check is exact');
+
+  // Test 23: rate limiter blocks past the limit, per key
+  {
+    const mini = new Hono();
+    mini.post('/x', rateLimit({ bucket: 'unit', limit: 3, windowMs: 60_000, store: new MemoryRateLimitStore(), key: (c) => c.req.header('k') || null }), (c) => c.text('ok'));
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push((await mini.request('/x', { method: 'POST', headers: { k: 'a' } })).status);
+    assert(codes.join(',') === '200,200,200,429', 'Rate limiter allows 3 then returns 429');
+    const blocked = await mini.request('/x', { method: 'POST', headers: { k: 'a' } });
+    assert(Number(blocked.headers.get('retry-after')) > 0, 'Rate limited response has Retry-After');
+    assert((await mini.request('/x', { method: 'POST', headers: { k: 'b' } })).status === 200, 'Another key has its own count');
+    assert((await mini.request('/x', { method: 'POST' })).status === 200, 'Requests with no key skip the limiter');
+  }
+
+  // Test 24: sign-in endpoints are rate limited per client IP
+  {
+    const ipHeaders = { 'content-type': 'application/json', 'x-zerotax-timestamp': String(nowSec), 'x-vercel-forwarded-for': '203.0.113.24' };
+    let last = 0;
+    for (let i = 0; i < 21; i++) {
+      last = (await app.request('/api/v1/auth/oauth/challenge', { method: 'POST', headers: ipHeaders, body: '{}' })).status;
+    }
+    assert(last === 429, 'POST /auth/oauth/challenge returns 429 after 20 requests a minute from one IP');
+    const otherIp = await app.request('/api/v1/auth/oauth/challenge', {
+      method: 'POST', headers: { ...ipHeaders, 'x-vercel-forwarded-for': '203.0.113.25' }, body: '{}',
+    });
+    assert(otherIp.status !== 429, 'Another IP is not blocked');
+    let refreshLast = 0;
+    for (let i = 0; i < 31; i++) {
+      refreshLast = (await app.request('/api/v1/auth/token/refresh', { method: 'POST', headers: { ...ipHeaders, 'x-vercel-forwarded-for': '203.0.113.26' }, body: '{}' })).status;
+    }
+    assert(refreshLast === 429, 'POST /auth/token/refresh returns 429 after 30 requests a minute');
+  }
+
+  // Test 25: OTP requests are limited per PAN even from many IPs (fake test PAN)
+  {
+    let last = 0;
+    for (let i = 0; i < 6; i++) {
+      last = (await app.request('/api/v1/portal/otp/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-zerotax-timestamp': String(nowSec), 'x-vercel-forwarded-for': `198.51.100.${i + 1}` },
+        body: JSON.stringify({ pan: 'ZZZZZ9999Z', txnId: 'x', otp: 'abc' }),
+      })).status;
+    }
+    assert(last !== 429, 'OTP verify allows a few attempts per PAN');
+    for (let i = 6; i < 11; i++) {
+      last = (await app.request('/api/v1/portal/otp/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-zerotax-timestamp': String(nowSec), 'x-vercel-forwarded-for': `198.51.100.${i + 1}` },
+        body: JSON.stringify({ pan: 'zzzzz9999z', txnId: 'x', otp: 'abc' }),
+      })).status;
+    }
+    assert(last === 429, 'OTP verify returns 429 after 10 attempts for one PAN, whatever the IP or letter case');
+  }
+
+  // Test 26: production never signs tokens with a key made up per server instance
+  {
+    const savedNodeEnv = env.NODE_ENV;
+    const savedPriv = env.ZEROTAX_ED25519_PRIVATE_KEY_PEM;
+    const savedPub = env.ZEROTAX_ED25519_PUBLIC_KEY_PEM;
+    let refused = false;
+    try {
+      (env as any).NODE_ENV = 'production';
+      (env as any).ZEROTAX_ED25519_PRIVATE_KEY_PEM = undefined;
+      (env as any).ZEROTAX_ED25519_PUBLIC_KEY_PEM = undefined;
+      await signDpopBoundAccessToken('00000000-0000-4000-8000-000000000000', 'test-jkt');
+    } catch {
+      refused = true;
+    } finally {
+      (env as any).NODE_ENV = savedNodeEnv;
+      (env as any).ZEROTAX_ED25519_PRIVATE_KEY_PEM = savedPriv;
+      (env as any).ZEROTAX_ED25519_PUBLIC_KEY_PEM = savedPub;
+    }
+    assert(refused, 'Production refuses to sign access tokens without the configured Ed25519 key pair');
+    const { accessToken } = await signDpopBoundAccessToken('00000000-0000-4000-8000-000000000000', 'test-jkt');
+    assert(accessToken.split('.').length === 3, 'Outside production a local key still signs tokens for tests');
+  }
+
+  // Tests 27-28 need Postgres with the migrations applied; they are skipped without it.
+  const dbReady = await queryDb('SELECT 1 FROM fcm_device_registrations LIMIT 1').then(() => true).catch(() => false);
+  if (!dbReady) {
+    console.log('  ⏭️  SKIP: device and AA ownership tests (no database)');
+  } else {
+    // Two fake test users.
+    const makeUser = async () => {
+      const rows = await queryDb(
+        `INSERT INTO users (email_hmac_sha256, email_encrypted_bytea) VALUES ($1, $2) RETURNING user_id`,
+        [crypto.randomBytes(32).toString('hex'), Buffer.from('test-fixture')]
+      );
+      return rows[0].user_id as string;
+    };
+    const userA = await makeUser();
+    const userB = await makeUser();
+    const deviceA = await makeTestDevice(userA);
+    const deviceB = await makeTestDevice(userB);
+    const call = async (dev: typeof deviceA, method: string, path: string, body?: unknown) =>
+      app.request(path, {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          'x-zerotax-timestamp': String(Math.floor(Date.now() / 1000)),
+          'x-zerotax-request-id': crypto.randomUUID(),
+          ...(await dev(method, path)),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+
+    // Test 27: one account can't take over another account's push registration
+    const phoneId = crypto.randomUUID();
+    const reg = (token: string) => ({ deviceId: phoneId, fcmToken: token, preferredLocale: 'en-IN', advanceTaxAlertsEnabled: true });
+    const firstReg = await call(deviceA, 'POST', '/api/v1/compliance/register-fcm', reg('token-of-user-a-0000000000'));
+    assert(firstReg.status === 200, 'FCM: first registration of a device succeeds');
+    const again = await call(deviceA, 'POST', '/api/v1/compliance/register-fcm', reg('token-of-user-a-1111111111'));
+    assert(again.status === 200, 'FCM: the same account can refresh its own device token');
+    const takeover = await call(deviceB, 'POST', '/api/v1/compliance/register-fcm', reg('token-of-user-b-2222222222'));
+    assert(takeover.status === 409, 'FCM: another account registering the same device id gets 409');
+    const rowAfter = await queryDb(
+      `SELECT user_id, convert_from(fcm_token_encrypted, 'UTF8') AS token FROM fcm_device_registrations WHERE device_id = $1`,
+      [phoneId]
+    );
+    assert(rowAfter[0]?.user_id === userA && rowAfter[0]?.token === 'token-of-user-a-1111111111', 'FCM: the device row still belongs to the first account with its token');
+    const logoutA = await call(deviceA, 'POST', '/api/v1/auth/logout');
+    assert(logoutA.status === 200, 'Logout succeeds');
+    const freed = await call(deviceB, 'POST', '/api/v1/compliance/register-fcm', reg('token-of-user-b-3333333333'));
+    assert(freed.status === 200, 'FCM: after the first account logs out, the next account can register that phone');
+
+    // Test 28: AA data fetch only for the caller's own consent session
+    const consentHandle = crypto.randomUUID();
+    const consentRows = await queryDb(
+      `INSERT INTO aa_fiu_consent_sessions (user_id, consent_handle, aa_provider_id, apk_ephemeral_x25519_pub_key_base64, apk_fiu_nonce_base64, expires_at)
+       VALUES ($1, $2, 'test-aa', 'dGVzdC1maXh0dXJlLWtleS0wMDAwMDAwMA==', 'dGVzdC1ub25jZS0wMDAw', NOW() + INTERVAL '1 hour')
+       RETURNING aa_session_id`,
+      [userA, consentHandle]
+    );
+    const sessionOfA = consentRows[0].aa_session_id as string;
+    const fiBody = { consentId: consentHandle, apkEphemeralX25519PublicKeyBase64: 'dGVzdC1maXh0dXJlLWtleS0wMDAwMDAwMA==', apkFiuNonceBase64: 'dGVzdC1ub25jZS0wMDAw' };
+    const notReady = await call(deviceA, 'GET', `/api/v1/aa/fi/fetch/${sessionOfA}`);
+    assert(notReady.status === 409, 'AA: fetch before the data request is refused as not ready');
+    const bRequest = await call(deviceB, 'POST', '/api/v1/aa/fi/request', fiBody);
+    assert(bRequest.status === 404, "AA: another account can't start a data request on someone else's consent");
+    const aRequest = await call(deviceA, 'POST', '/api/v1/aa/fi/request', fiBody);
+    const aRequestJson = (await aRequest.json()) as any;
+    assert(aRequest.status === 200 && aRequestJson.sessionId === sessionOfA, "AA: the owner's data request returns their own session id");
+    const aFetch = await call(deviceA, 'GET', `/api/v1/aa/fi/fetch/${sessionOfA}`);
+    assert(aFetch.status === 200, 'AA: the owner can fetch their session');
+    const bFetch = await call(deviceB, 'GET', `/api/v1/aa/fi/fetch/${sessionOfA}`);
+    const unknownFetch = await call(deviceB, 'GET', `/api/v1/aa/fi/fetch/${crypto.randomUUID()}`);
+    assert(bFetch.status === 404 && unknownFetch.status === 404, "AA: someone else's session id gets the same 404 as an unknown one");
+
+    await queryDb('DELETE FROM users WHERE user_id = ANY($1::uuid[])', [[userA, userB]]);
   }
 
   console.log(`\n================================================================`);

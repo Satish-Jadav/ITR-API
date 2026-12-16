@@ -2,7 +2,7 @@ import { StatutoryService } from '../services/statutoryService.js';
 import { Hono } from 'hono';
 import { queryDb } from '../config/supabase.js';
 import { logger } from '../config/logger.js';
-import { env } from '../config/env.js';
+import { env, DEFAULT_CRON_SECRET } from '../config/env.js';
 import crypto from 'node:crypto';
 
 export const cronRoutes = new Hono();
@@ -63,12 +63,20 @@ export async function executeLivePortalHealthProbe() {
 
 // Enforce CRON_SECRET Bearer header authentication (API-VAPT Break #17)
 cronRoutes.use('*', async (c, next) => {
-  if (process.env.NODE_ENV === 'test') {
+  if (env.NODE_ENV === 'test' && process.env.NODE_ENV === 'test') {
     return next();
+  }
+  // The default secret is public (it is in this repository), so it never
+  // unlocks cron routes in production.
+  const secretUsable =
+    Boolean(env.CRON_SECRET) &&
+    !(env.NODE_ENV === 'production' && (env.CRON_SECRET === DEFAULT_CRON_SECRET || env.CRON_SECRET.length < 32));
+  if (!secretUsable) {
+    return c.json({ success: false, error: 'Cron is not configured.' }, 503);
   }
   const authHeader = c.req.header('authorization');
   const expected = `Bearer ${env.CRON_SECRET}`;
-  if (!authHeader || !env.CRON_SECRET) {
+  if (!authHeader) {
     return c.json({ success: false, error: 'Unauthorized cron request. Missing Authorization header.' }, 401);
   }
   const authBuf = Buffer.from(authHeader);

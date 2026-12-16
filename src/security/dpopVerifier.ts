@@ -60,6 +60,12 @@ async function getEd25519Keys() {
     return { priv, pub, pubPem: env.ZEROTAX_ED25519_PUBLIC_KEY_PEM };
   }
 
+  // A key made up per server instance can't verify tokens issued by another
+  // instance, so production refuses to sign or verify without the configured pair.
+  if (env.NODE_ENV === 'production') {
+    throw new Error('ZEROTAX_ED25519_PRIVATE_KEY_PEM and ZEROTAX_ED25519_PUBLIC_KEY_PEM must be set in production.');
+  }
+
   if (!localEdPrivateKey) {
     const keyPair = crypto.generateKeyPairSync('ed25519');
     localEdPrivateKey = keyPair.privateKey;

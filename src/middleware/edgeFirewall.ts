@@ -86,9 +86,16 @@ export async function edgeVaptFirewall(c: Context, next: Next) {
     'https://web.zerotax.in',
     'https://api.zerotax.in',
   ];
-  const isLocalOrigin = process.env.NODE_ENV !== 'production' && !!origin?.includes('localhost');
-  const isVercelPreview = !!origin?.endsWith('.vercel.app');
-  const isAuthorizedOrigin = !!origin && (allowedWebOrigins.includes(origin) || isLocalOrigin || isVercelPreview);
+  // Extra exact origins (for example one preview URL) can be listed in
+  // CORS_ALLOWED_ORIGINS, comma separated. Any *.vercel.app site is NOT trusted:
+  // anyone can deploy one, and credentials are allowed for trusted origins.
+  const extraOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const isLocalOrigin = process.env.NODE_ENV !== 'production' && isLocalhostOrigin(origin);
+  const isAuthorizedOrigin =
+    !!origin && (allowedWebOrigins.includes(origin) || extraOrigins.includes(origin) || isLocalOrigin);
 
   if (origin && isAuthorizedOrigin) {
     c.header('Access-Control-Allow-Origin', origin);
@@ -143,4 +150,16 @@ export async function edgeVaptFirewall(c: Context, next: Next) {
   }
 
   return await next();
+}
+
+/** True only when the origin's host is exactly localhost or a loopback address. */
+export function isLocalhostOrigin(origin: string | undefined | null): boolean {
+  if (!origin) return false;
+  try {
+    const { hostname, protocol } = new URL(origin);
+    if (protocol !== 'http:' && protocol !== 'https:') return false;
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+  } catch {
+    return false;
+  }
 }
