@@ -168,7 +168,7 @@ vercel --prod
 | `ZEROTAX_PAN_BLIND_INDEX_PEPPER` | HMAC server pepper | 64-char hex string |
 | `GOOGLE_PLAY_PACKAGE_NAME` | Android Package ID | `in.zerotax.app` |
 | `ALLOW_PLAY_INTEGRITY_DEV_BYPASS`| Disable in production | `false` |
-| `GEMINI_API_KEY` | Optional: Vertex AI / Gemini API key | `AIzaSy...` |
+| `GEMINI_API_KEY` | Optional, and a paid service beyond Google's free tier. Leave unset to keep it off: the AI scan routes answer `503 AI_EXTRACTOR_UNCONFIGURED` and chat gives plain rule-based answers | `AIzaSy...` |
 
 6. Click **Deploy**. Vercel will deploy the serverless functions strictly to region **`bom1` (Mumbai)** as dictated by [`vercel.json`](file:///d:/projects/ITR-API/vercel.json).
 
@@ -221,7 +221,6 @@ curl -i -H "X-ZeroTax-Timestamp: 1000" https://<your-vercel-domain>.vercel.app/a
 | `/api/v1/statutory/ifsc/:ifscCode` | GET | None | Bank IFSC lookup & EVC capability check |
 | `/api/v1/vault/sync` | PUT | DPoP | Uploads encrypted `.ztvault` ciphertext to Supabase Storage |
 | `/api/v1/vault/sync/:panHmac` | GET | DPoP | Restores encrypted `.ztvault` snapshot for new phone restore |
-| `/api/v1/aa/consent/create` | POST | DPoP | Stateless Sahamati FIU consent creation |
-| `/api/v1/aa/fi/fetch/:sessionId` | GET | DPoP | Forwards untouched encrypted FIP data to phone RAM |
+| `/api/v1/aa/*` | any | None | Switched off: answers `410 AA_NOT_AVAILABLE` (Account Aggregator needs a paid FIU gateway, which ZeroTax doesn't use) |
 | `/api/v1/ai/copilot-intent` | POST | DPoP | Verhoeff & PAN-scrubbed tax intent parser |
 | `/api/v1/compliance/portal-health`| GET | None | Real-time Income Tax portal health telemetry |

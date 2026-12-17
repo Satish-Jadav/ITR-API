@@ -336,6 +336,35 @@ async function runTests() {
     assert(forgedRes.status === 401, 'POST /portal/sync rejects a client-made session token with 401');
   }
 
+  // Test 19: Account Aggregator is switched off (no paid bank-data gateway)
+  for (const [method, path] of [
+    ['POST', '/api/v1/aa/consent/create'],
+    ['GET', '/api/v1/aa/fi/fetch/' + crypto.randomUUID()],
+    ['POST', '/api/v1/aa/webhook/fi-ready'],
+  ] as const) {
+    const aaRes = await app.request(path, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'x-zerotax-timestamp': String(Math.floor(Date.now() / 1000)) },
+      ...(method === 'POST' ? { body: JSON.stringify({}) } : {}),
+    });
+    const aaJson = (await aaRes.json()) as any;
+    assert(aaRes.status === 410 && aaJson.errorCode === 'AA_NOT_AVAILABLE', `${method} ${path.replace(/[0-9a-f-]{36}$/, ':id')} answers 410 AA_NOT_AVAILABLE`);
+  }
+
+  // Test 20: PAN check is a format check only and never makes up a name
+  {
+    const panRes = await app.request('/api/v1/portal/pan/ABCPE1234F/verify', {
+      headers: { 'x-zerotax-timestamp': String(Math.floor(Date.now() / 1000)) },
+    });
+    const panJson = (await panRes.json()) as any;
+    assert(panRes.status === 200 && panJson.checkType === 'FORMAT_ONLY' && panJson.isLive === false, 'PAN check says it is format only');
+    assert(!('fullName' in panJson), 'PAN check returns no taxpayer name');
+    const badEntity = await app.request('/api/v1/portal/pan/ABCXE1234F/verify', {
+      headers: { 'x-zerotax-timestamp': String(Math.floor(Date.now() / 1000)) },
+    });
+    assert(badEntity.status === 400, 'PAN with an unknown holder-type letter is refused');
+  }
+
   console.log(`\n================================================================`);
   console.log(`Test Results: ${passed} Passed, ${failed} Failed`);
   console.log(`================================================================`);

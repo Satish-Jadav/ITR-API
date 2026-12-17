@@ -67,14 +67,17 @@ export class PortalDriverService {
   }
 
   /**
-   * Fast, lightweight statutory PAN entity verification
+   * Checks the PAN's format and entity letter. This is not a lookup against
+   * Income Tax Department records: that needs a paid PAN verification API,
+   * which ZeroTax does not use. The taxpayer's name and details come from the
+   * ITD portal after the user signs in there, so no name is returned here.
    */
   public static async verifyPanLive(pan: string): Promise<{
     success: boolean;
     pan: string;
-    fullName?: string;
     status?: string;
     category?: string;
+    checkType: 'FORMAT_ONLY';
     isLive: boolean;
     message: string;
   }> {
@@ -82,6 +85,7 @@ export class PortalDriverService {
       return {
         success: false,
         pan,
+        checkType: 'FORMAT_ONLY',
         isLive: false,
         message: 'Invalid PAN format. Must be 10 alphanumeric characters (e.g. ABCDE1234F).',
       };
@@ -100,15 +104,27 @@ export class PortalDriverService {
       J: 'artificial_juridical_person',
       G: 'government',
     };
+    const category = categoryMap[entityChar];
+    if (!category) {
+      return {
+        success: false,
+        pan,
+        checkType: 'FORMAT_ONLY',
+        isLive: false,
+        message: `The 4th character of a PAN shows the holder type; '${entityChar}' is not one of them.`,
+      };
+    }
 
     return {
       success: true,
       pan,
-      fullName: `Verified Assessee (${pan.slice(0, 5)}***)`,
-      status: 'VALID',
-      category: categoryMap[entityChar] || 'individual',
+      status: 'FORMAT_VALID',
+      category,
+      checkType: 'FORMAT_ONLY',
       isLive: false,
-      message: 'PAN verified structurally via Statutory CBDT Rules.',
+      message:
+        'PAN format is valid. This is not a check against Income Tax Department records; ' +
+        'your name and details come from the e-Filing portal when you sign in there.',
     };
   }
 

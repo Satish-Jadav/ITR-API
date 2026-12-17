@@ -61,9 +61,6 @@ const envSchema = z.object({
   GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   CRON_SECRET: z.string().default('zerotax-cron-secret-dev-default'),
-  AA_FIU_BASE_URL: z.string().url().optional(),
-  AA_CLIENT_ID: z.string().optional(),
-  AA_CLIENT_SECRET: z.string().optional(),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
