@@ -7,7 +7,7 @@ Zero-Knowledge, CERT-In / RBI / DPDP Act 2023 hardened backend API for the **Zer
 - **OAuth 2.1 PKCE + RFC 9449 DPoP + Google Play Integrity:** Device-hardware-bound access tokens preventing token replay, emulator bot abuse, and repackaged APK execution.
 - **Supabase PostgreSQL & Supabase Storage Co-Location:** Relational metadata, RLS, and opaque `.ztvault` client-encrypted backups stored in Supabase in region `ap-south-1` (Mumbai).
 - **Zero-Knowledge Architecture:** Zero plaintext PAN, Aadhaar, salary, or bank details are stored or logged.
-- **Stateless RBI Account Aggregator Relay:** FIU JWS signing and routing where financial data remains encrypted with the Android phone's RAM-only ephemeral X25519 key.
+- **Live data from the Income Tax portal only:** No paid data API is used. Pre-fill, AIS and 26AS come from the user's own session in the app's portal window. Account Aggregator bank linking is switched off (`/api/v1/aa/*` answers `410 AA_NOT_AVAILABLE`), and the PAN check is a format check only; it does not look up ITD records.
 - **Ed25519 Statutory OTA Updates:** AY 2026-27 rules (CII 376, Section 87A rebate, standard deduction ₹75,000), SBI TTBR rates (Rule 115), and grandfathered Jan 31 2018 FMVs.
 - **Return preparation, not e-filing:** The API ingests pre-fill and 26AS/AIS data the user brings from the ITD portal, checks the ITR JSON, and returns it as a package for the user to upload on eportal.incometax.gov.in. No ERI gateway is connected, so nothing is filed or e-verified by this service.
 - **VAPT Hardened:** OWASP API Top 10 + CERT-In compliance with strict Zod validation, parameterization, and anti-replay timestamp skew windows.
